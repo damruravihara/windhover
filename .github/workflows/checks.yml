@@ -31,7 +31,11 @@ jobs:
         run: |
           npm run preview:e2e &
           curl --silent --output /dev/null --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:4173/
-          npm run test:e2e
+          npm run test:e2e 2>&1 | tee e2e.log || {
+            # Also show the reason on the run page, which needs no sign-in to read.
+            echo "::error title=Browser tests::$(tail -n 30 e2e.log | sed "s/%/%25/g" | awk "{printf \"%s%%0A\", \$0}")"
+            exit 1
+          }
 
   core:
     runs-on: windows-latest

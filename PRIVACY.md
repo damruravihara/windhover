@@ -18,3 +18,5 @@ Windhover runs on your computer. There is no Windhover server, account, analytic
 ## Removing it
 
 Removing an account in **Settings** deletes its mail and sign-in from this computer. Mail on the server stays. You can withdraw the app's access to a Microsoft account at any time in your Microsoft account's app permissions.
+
+Uninstalling Windhover keeps your mail database, so you can install it again later. Tick **Delete the application data** in the uninstaller to remove the database too. Neither choice removes saved sign-ins, so remove your accounts in **Settings** before you uninstall. If you have already uninstalled, delete the entries ending in `desktop.windhover.mail` in Windows Credential Manager.

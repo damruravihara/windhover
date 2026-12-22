@@ -24,7 +24,7 @@ The screenshots show made-up mail.
 
 ## Install
 
-There is no installer yet, so you build it yourself. You need:
+There is no ready-made download yet, so you build the installer yourself. You need:
 
 - Windows 10 or 11 with the WebView2 runtime
 - [Rust](https://rustup.rs) stable, with the MSVC toolchain
@@ -32,9 +32,12 @@ There is no installer yet, so you build it yourself. You need:
 
 ```powershell
 npm ci
-npm run desktop:build
-.\src-tauri\target\release\windhover.exe
+npm run desktop:installer
 ```
+
+Then run the setup file in `src-tauri\target\release\bundle\nsis`. It installs for your Windows account only and needs no administrator rights. The installer is not signed, so Windows may warn about an unknown publisher.
+
+To update, close Windhover and run the newer setup file. Your mail and accounts stay. To remove Windhover, first read [Removing it](PRIVACY.md#removing-it).
 
 ## Connect your mail
 

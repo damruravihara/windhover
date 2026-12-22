@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright-core";
@@ -42,6 +42,13 @@ function removeSmokeData() {
   }
 }
 removeSmokeData();
+
+// The entry Windows uses for notifications belongs to the installed app.
+const notificationEntry = () =>
+  spawnSync("reg", ["query", "HKCU\\Software\\Classes\\AppUserModelId\\desktop.windhover.mail"], {
+    encoding: "utf8",
+  }).stdout;
+const entryBefore = notificationEntry();
 
 let logs = "";
 const child = spawn(exe, [], {
@@ -126,6 +133,11 @@ try {
   assert.deepEqual(shell.accounts, []);
   await page.screenshot({ path: "docs/screenshots/12-desktop-webview2.png" });
   console.log("PASS  a new install holds no accounts and shows the sign-in screen.");
+
+  if (entryBefore) {
+    assert.equal(notificationEntry(), entryBefore);
+    console.log("PASS  the installed app's notification entry is left alone.");
+  }
 
   // Designed mail is shown in a frame that inherits the app's content policy.
   const frame = await page.evaluate(async () => {

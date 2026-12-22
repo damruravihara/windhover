@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "publisher": "Damru Ravihara",
+    "copyright": "Copyright (c) 2026 Damru Ravihara",
+    "homepage": "https://github.com/damruravihara/windhover",
+    "resources": {
+      "../LICENSE": "LICENSE.txt",
+      "target/THIRD_PARTY_LICENSES.txt": "THIRD_PARTY_LICENSES.txt"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "installer/hooks.nsh"
+      }
+    }
+  }
+}

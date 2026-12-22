@@ -1,0 +1,42 @@
+name: Release
+
+# Push a tag such as v0.1.0 to build the installer. The release stays a draft
+# until someone has tried it and publishes it by hand.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Check that the tag matches the app version
+        shell: bash
+        run: |
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but the app version is $version."
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run desktop:installer
+      - name: Create the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd src-tauri/target/release/bundle/nsis
+          sha256sum --text *-setup.exe > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" *-setup.exe SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
+            --title "Windhover ${GITHUB_REF_NAME#v}" --generate-notes

@@ -14,10 +14,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 name = "windhover"
 path = "src/main.rs"
 
-[[bin]]
-name = "mailbench"
-path = "src/bin/mailbench.rs"
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -47,7 +43,7 @@ sha2 = "0.10"
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 # New-mail notifications. Both crates are already used by Tauri.
-windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 winreg = "0.56"
 
 [target.'cfg(target_os = "macos")'.dependencies]

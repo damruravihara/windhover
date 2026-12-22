@@ -14,11 +14,12 @@
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build --no-bundle",
+    "desktop:installer": "node scripts/collect-licenses.mjs && tauri build --config src-tauri/installer/installer.conf.json",
     "test:e2e": "node scripts/e2e.mjs && node scripts/e2e-mail.mjs",
     "test:desktop": "node scripts/desktop-smoke.mjs",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --lib",
     "check:contrast": "node scripts/check-contrast.mjs",
-    "bench": "cargo run --release --manifest-path src-tauri/Cargo.toml --bin mailbench",
+    "bench": "cargo run --release --manifest-path src-tauri/Cargo.toml --example mailbench",
     "themes:data": "node scripts/generate-themes.mjs"
   },
   "dependencies": {

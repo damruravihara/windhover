@@ -8,18 +8,21 @@ use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
 
 const APP_ID: &str = "desktop.windhover.mail";
 
-/// Windows shows notifications only for apps it knows. An installer would
-/// register Windhover; without one it does so itself, for this user only.
-pub fn register(app: &AppHandle) {
+/// Windows shows notifications only for apps it knows, so Windhover registers
+/// itself, for this user only. A copy with its own data folder (`portable`)
+/// leaves an existing entry alone, or it would point it at a temporary folder.
+pub fn register(app: &AppHandle, portable: bool) {
+    let key = format!("Software\\Classes\\AppUserModelId\\{APP_ID}");
+    let user = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    if portable && user.open_subkey(&key).is_ok() {
+        return;
+    }
     let Ok(folder) = app.path().app_data_dir() else {
         return;
     };
     let icon = folder.join("notification.png");
     let _ = std::fs::write(&icon, include_bytes!("../icons/128x128.png"));
-    let key = format!("Software\\Classes\\AppUserModelId\\{APP_ID}");
-    if let Ok((key, _)) =
-        winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).create_subkey(key)
-    {
+    if let Ok((key, _)) = user.create_subkey(key) {
         let _ = key.set_value("DisplayName", &"Windhover");
         let _ = key.set_value("IconUri", &icon.as_os_str());
     }

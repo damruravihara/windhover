@@ -37,9 +37,19 @@ npm run preview:e2e
 
 `test:desktop` needs `npm run desktop:build` first. All but `test:desktop` also run on GitHub for every pull request.
 
+`npm run desktop:installer` builds the installer and collects the license texts it includes. A new dependency without a license file stops it; `scripts/collect-licenses.mjs` explains what to add.
+
 The interface tests rewrite `docs/screenshots`. Only commit the images you meant to change.
 
 `npm run bench` times the database with 25,000 generated messages. Run it before and after a change to a query or an index.
+
+## Releases
+
+1. Set the new version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`.
+2. Push a matching tag, such as `v0.2.0`. GitHub builds the installer and adds it to a draft release with its checksum.
+3. Install that file, try it, and then publish the draft.
+
+Share only installers built on GitHub. One built on your computer contains folder paths with your Windows user name.
 
 ## If the app does not start
 

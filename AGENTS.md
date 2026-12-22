@@ -10,6 +10,7 @@ npm run build               # types and production interface
 npm run test:rust           # Rust tests
 npm run check:contrast      # theme contrast
 npm run desktop:build       # src-tauri/target/release/windhover.exe
+npm run desktop:installer   # the Windows installer, in target/release/bundle/nsis
 ```
 
 `CONTRIBUTING.md` lists every check. `cargo` commands need `--manifest-path src-tauri/Cargo.toml` when run from the project root. The Rust build embeds `dist`, so run `npm run build` first in a fresh copy.

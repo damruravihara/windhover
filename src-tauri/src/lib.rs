@@ -8,6 +8,8 @@ pub mod models;
 #[cfg(windows)]
 mod notify;
 pub mod secrets;
+#[cfg(windows)]
+mod single;
 pub mod sync;
 pub mod text;
 
@@ -44,14 +46,24 @@ pub fn run() {
     // profile live under one folder; this is also how the desktop smoke test
     // isolates its first-run state from a real mailbox.
     let mut portable = false;
+    #[cfg(windows)]
+    let mut mailbox = String::new();
     if let Ok(data_dir) = std::env::var("WINDHOVER_DATA_DIR") {
         let trimmed = data_dir.trim();
         if !trimmed.is_empty() {
             portable = true;
+            #[cfg(windows)]
+            mailbox.push_str(trimmed);
             context.config_mut().app.app_directories_override = Some(
                 tauri::utils::config::AppDirectoriesOverride::Root(trimmed.into()),
             );
         }
+    }
+
+    #[cfg(windows)]
+    if !single::is_first(&context.config().identifier, &mailbox) {
+        single::show_open_window();
+        return;
     }
 
     tauri::Builder::default()
@@ -78,7 +90,7 @@ pub fn run() {
                 let _ = std::fs::remove_dir_all(folder);
             }
             #[cfg(windows)]
-            notify::register(app.handle());
+            notify::register(app.handle(), portable);
             app.manage(AppState {
                 db: Mutex::new(database),
                 sign_in_cancel: Mutex::new(None),

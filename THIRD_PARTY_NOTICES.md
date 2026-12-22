@@ -4,7 +4,7 @@ Windhover is open source under the MIT License. See [LICENSE](LICENSE). The comp
 
 ## Application dependencies
 
-Windhover is built with open-source packages installed through Cargo and npm, including Tauri, React, `rusqlite`, `async-imap`, `mailparse`, `lettre`, `@tanstack/react-virtual` and `dompurify`. Each dependency remains under its own license; full license texts and package metadata are available in `node_modules` and in the Cargo registry used to build the project.
+Windhover is built with open-source packages installed through Cargo and npm, including Tauri, React, `rusqlite`, `async-imap`, `mailparse`, `lettre`, `@tanstack/react-virtual` and `dompurify`. Each dependency remains under its own license; the installer includes all the texts as `THIRD_PARTY_LICENSES.txt`. `scripts/collect-licenses.mjs` generates that file.
 
 ## Glass material
 

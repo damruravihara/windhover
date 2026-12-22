@@ -3,11 +3,22 @@
 
 use crate::error::{AppError, AppResult};
 use crate::legacy::OLD_ID;
+use std::sync::{Mutex, MutexGuard};
 
 const SERVICE: &str = "desktop.windhover.mail";
 /// Windows limits one credential to 2560 bytes and stores text as UTF-16.
 /// Microsoft refresh tokens can be longer, so long secrets are split.
 const CHUNK: usize = 1000;
+
+/// Windows reports success but can lose a change when two threads use the store
+/// at once, so a removed sign-in could stay behind. Every access takes a turn.
+static STORE: Mutex<()> = Mutex::new(());
+
+fn turn() -> MutexGuard<'static, ()> {
+    STORE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn entry(service: &str, key: &str) -> AppResult<keyring::Entry> {
     keyring::Entry::new(service, key).map_err(|error| {
@@ -18,16 +29,22 @@ fn entry(service: &str, key: &str) -> AppResult<keyring::Entry> {
 }
 
 fn set(key: &str, value: &str) -> AppResult<()> {
+    let _turn = turn();
     entry(SERVICE, key)?
         .set_password(value)
         .map_err(|error| AppError::Credentials(format!("The sign-in could not be saved: {error}")))
 }
 
+fn read(service: &str, key: &str) -> AppResult<keyring::Result<String>> {
+    let _turn = turn();
+    Ok(entry(service, key)?.get_password())
+}
+
 fn get(key: &str) -> AppResult<String> {
-    let found = entry(SERVICE, key)?.get_password();
+    let found = read(SERVICE, key)?;
     if matches!(found, Err(keyring::Error::NoEntry)) {
         // Saved before the app was renamed.
-        if let Ok(value) = entry(OLD_ID, key)?.get_password() {
+        if let Ok(value) = read(OLD_ID, key)? {
             set(key, &value)?;
             return Ok(value);
         }
@@ -40,6 +57,7 @@ fn get(key: &str) -> AppResult<String> {
 }
 
 fn delete(key: &str) -> AppResult<()> {
+    let _turn = turn();
     for service in [OLD_ID, SERVICE] {
         match entry(service, key)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => {}
@@ -126,17 +144,45 @@ mod tests {
     #[test]
     fn sign_ins_from_before_the_rename_are_found_and_fully_removed() {
         let id = format!("test-{}", uuid::Uuid::new_v4().simple());
-        let old = |key: &str| entry(OLD_ID, key).unwrap();
-        old(&id).set_password("chunks:2").unwrap();
-        old(&chunk_key(&id, 0)).set_password("first-").unwrap();
-        old(&chunk_key(&id, 1)).set_password("second").unwrap();
+        let save_old = |key: &str, value: &str| {
+            let _turn = turn();
+            entry(OLD_ID, key).unwrap().set_password(value).unwrap();
+        };
+        save_old(&id, "chunks:2");
+        save_old(&chunk_key(&id, 0), "first-");
+        save_old(&chunk_key(&id, 1), "second");
         assert_eq!(load_long_secret(&id).unwrap(), "first-second");
         // Now stored under the new name as well.
-        let copied = entry(SERVICE, &chunk_key(&id, 1)).unwrap();
-        assert_eq!(copied.get_password().unwrap(), "second");
+        let copied = read(SERVICE, &chunk_key(&id, 1)).unwrap();
+        assert_eq!(copied.unwrap(), "second");
         delete_secret(&id).unwrap();
-        assert!(old(&id).get_password().is_err());
-        assert!(old(&chunk_key(&id, 1)).get_password().is_err());
+        for key in [id.clone(), chunk_key(&id, 0), chunk_key(&id, 1)] {
+            assert!(read(OLD_ID, &key).unwrap().is_err());
+        }
         assert!(load_long_secret(&id).is_err());
+    }
+
+    #[test]
+    fn removals_last_when_several_accounts_are_busy() {
+        let ids: Vec<String> = (0..4)
+            .map(|_| format!("test-{}", uuid::Uuid::new_v4().simple()))
+            .collect();
+        std::thread::scope(|scope| {
+            for id in &ids {
+                scope.spawn(move || {
+                    save_long_secret(id, &"x".repeat(CHUNK * 4)).unwrap();
+                    delete_secret(id).unwrap();
+                });
+            }
+        });
+        // This process would not notice a lost removal, so ask Windows from another.
+        let listed = std::process::Command::new("cmdkey")
+            .arg("/list")
+            .output()
+            .unwrap();
+        let listed = String::from_utf8_lossy(&listed.stdout);
+        assert!(listed.contains("Target:"));
+        let left = ids.iter().filter(|id| listed.contains(id.as_str())).count();
+        assert_eq!(left, 0, "accounts with something left behind");
     }
 }

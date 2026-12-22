@@ -65,7 +65,7 @@ The composer saves 0.8 seconds after typing pauses. Nothing is uploaded until it
 
 ## Sending
 
-Port 465 uses TLS from the start, and every other port requires STARTTLS. Replies carry `In-Reply-To` and `References`. Gmail and Microsoft file sent mail themselves; for other servers Windhover adds the copy to Sent. If sending fails, the composer stays open with its text.
+Port 465 uses TLS from the start, and every other port requires STARTTLS. Replies carry `In-Reply-To` and `References`. Gmail and Microsoft file sent mail themselves; for other servers Windhover adds the copy to Sent. A few seconds after sending, only the Sent folder is read, to link the message to the copy there. Microsoft gives sent mail a new Message-ID, so subject and time are used when the ID does not match. Opening a file of a message that is not linked yet does the same. If sending fails, the composer stays open with its text.
 
 ## Showing a message
 

@@ -104,6 +104,36 @@ fn push_soon(app: AppHandle, account_id: String) {
     });
 }
 
+/// Link a message sent from here to the copy the server filed in Sent. Returns
+/// false if the server has not filed it yet.
+async fn find_sent_copy(state: &AppState, account_id: &str, id: &str) -> AppResult<bool> {
+    let lock = account_lock(state, account_id);
+    let _running = lock.lock().await;
+    if lock_db(state)?.location(id)?.is_some() {
+        return Ok(true);
+    }
+    let account = { lock_db(state)?.get_account(account_id)? };
+    let mut session = connect(state, &account).await?;
+    let pulled = sync::pull(&mut session, &state.db, account_id, sync::Scope::Sent).await;
+    logout(session).await;
+    pulled?;
+    Ok(lock_db(state)?.location(id)?.is_some())
+}
+
+/// Servers need a moment to file sent mail, so look a few times. If it does not
+/// show up, the next full sync finds it.
+fn find_sent_copy_soon(app: AppHandle, account_id: String, id: String) {
+    tauri::async_runtime::spawn(async move {
+        for seconds in [4, 15, 60] {
+            tokio::time::sleep(Duration::from_secs(seconds)).await;
+            let state = app.state::<AppState>();
+            if let Ok(true) = find_sent_copy(state.inner(), &account_id, &id).await {
+                return;
+            }
+        }
+    });
+}
+
 fn save_token(account_id: &str, token: &StoredToken) -> AppResult<()> {
     secrets::save_long_secret(account_id, &serde_json::to_string(token)?)
 }
@@ -465,13 +495,23 @@ pub async fn send_message(
     if let Some(draft) = &request.draft_id {
         // The mail has gone, so a leftover draft must not look like a failure.
         let _ = lock_db(state)?.discard_draft(draft);
-        push_soon(app, account.id.clone());
+        push_soon(app.clone(), account.id.clone());
     }
     if !saves_sent_copy(&account.smtp_host) {
         // The mail has gone; failing to file a copy must not look like a
         // failed send, and the local copy remains.
         let _ = append_to_sent(state, &account, &raw).await;
     }
+    if !request.attachments.is_empty() {
+        // Its files open at once, without waiting for the server's copy.
+        if let (Ok(mut last), Ok(files)) = (
+            state.last_files.try_lock(),
+            decode_files(request.attachments),
+        ) {
+            *last = Some((sent.summary.id.clone(), files));
+        }
+    }
+    find_sent_copy_soon(app, account.id, sent.summary.id.clone());
     Ok(sent)
 }
 
@@ -512,35 +552,47 @@ pub async fn discard_draft(
     Ok(())
 }
 
+fn decode_files(files: Vec<OutgoingAttachment>) -> AppResult<MailFiles> {
+    let decoded = files
+        .into_iter()
+        .map(|file| {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&file.data_base64)
+                .map_err(|_| AppError::Validation("An attachment could not be decoded.".into()))?;
+            let size = bytes.len() as u64;
+            let (name, mime) = (file.name, file.mime);
+            Ok((Attachment { name, size, mime }, bytes))
+        })
+        .collect::<AppResult<Vec<_>>>()?;
+    Ok(Arc::new(decoded))
+}
+
 /// The files of a message, from the server unless it is a draft kept here.
 async fn message_files(state: &AppState, id: &str) -> AppResult<MailFiles> {
     if let Some(files) = lock_db(state)?.draft_files(id)? {
-        let decoded = files
-            .into_iter()
-            .map(|file| {
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(&file.data_base64)
-                    .map_err(|_| {
-                        AppError::Validation("An attachment could not be decoded.".into())
-                    })?;
-                let size = bytes.len() as u64;
-                let (name, mime) = (file.name, file.mime);
-                Ok((Attachment { name, size, mime }, bytes))
-            })
-            .collect::<AppResult<Vec<_>>>()?;
-        return Ok(Arc::new(decoded));
+        return decode_files(files);
     }
     // Held during the download, so a second click waits instead of repeating it.
     let mut last = state.last_files.lock().await;
     if let Some((_, files)) = last.as_ref().filter(|(cached, _)| cached == id) {
         return Ok(files.clone());
     }
-    let (location, account) = {
-        let db = lock_db(state)?;
-        let location = db.location(id)?;
-        let account = db.get_account(&location.account_id)?;
-        (location, account)
-    };
+    let account_id = lock_db(state)?.get_message(id)?.summary.account_id;
+    let mut location = lock_db(state)?.location(id)?;
+    for seconds in [0, 3, 6] {
+        if location.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
+        find_sent_copy(state, &account_id, id).await?;
+        location = lock_db(state)?.location(id)?;
+    }
+    let location = location.ok_or_else(|| {
+        AppError::Validation(
+            "Your mail server has not filed this message yet. Try again in a minute.".into(),
+        )
+    })?;
+    let account = { lock_db(state)?.get_account(&account_id)? };
     let mut session = connect(state, &account).await?;
     let raw = sync::fetch_message(&mut session, &location).await;
     logout(session).await;
@@ -549,19 +601,28 @@ async fn message_files(state: &AppState, id: &str) -> AppResult<MailFiles> {
     Ok(files)
 }
 
+/// Which of the message's files is the one listed at `index`. A server may label
+/// or encode a sent file a little differently, so the same name in the same
+/// place is enough when nothing matches exactly.
+fn find_file(shown: &[Attachment], files: &[mail::MailFile], index: usize) -> Option<usize> {
+    let wanted = shown.get(index)?;
+    let is_at = |test: &dyn Fn(&Attachment) -> bool| {
+        files
+            .get(index)
+            .is_some_and(|(file, _)| test(file))
+            .then_some(index)
+    };
+    is_at(&|file| file == wanted)
+        .or_else(|| files.iter().position(|(file, _)| file == wanted))
+        .or_else(|| is_at(&|file| file.name == wanted.name))
+}
+
 /// The file shown at `index`, by the list the reader has on screen.
 async fn message_file(state: &AppState, id: &str, index: usize) -> AppResult<(MailFiles, usize)> {
     let shown = lock_db(state)?.get_message(id)?.attachments;
     let files = message_files(state, id).await?;
-    let missing = || AppError::Validation("That attachment is no longer available.".into());
-    let wanted = shown.get(index).ok_or_else(missing)?;
-    let at = match files.get(index) {
-        Some((file, _)) if file == wanted => index,
-        _ => files
-            .iter()
-            .position(|(file, _)| file == wanted)
-            .ok_or_else(missing)?,
-    };
+    let at = find_file(&shown, &files, index)
+        .ok_or_else(|| AppError::Validation("That attachment is no longer available.".into()))?;
     Ok((files, at))
 }
 
@@ -688,4 +749,36 @@ pub async fn open_external(url: String) -> AppResult<()> {
     }
     open::that_detached(url)
         .map_err(|error| AppError::Validation(format!("The link could not be opened: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str, mime: &str) -> Attachment {
+        Attachment {
+            name: name.into(),
+            size: 3,
+            mime: mime.into(),
+        }
+    }
+
+    #[test]
+    fn a_listed_file_is_found_even_if_the_server_relabels_it() {
+        let shown = [
+            file("a.pdf", "application/pdf"),
+            file("b.csv", "text/csv"),
+            file("c.txt", "text/plain"),
+        ];
+        let files = vec![
+            (file("b.csv", "text/csv"), vec![]),
+            (file("a.pdf", "application/pdf"), vec![]),
+            (file("c.txt", "application/octet-stream"), vec![]),
+        ];
+        assert_eq!(find_file(&shown, &files, 0), Some(1));
+        assert_eq!(find_file(&shown, &files, 1), Some(0));
+        assert_eq!(find_file(&shown, &files, 2), Some(2));
+        assert_eq!(find_file(&shown, &files, 3), None);
+        assert_eq!(find_file(&shown, &files[..2], 2), None);
+    }
 }

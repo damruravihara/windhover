@@ -157,6 +157,98 @@ fn subjects(db: &Mutex<Database>, account: &str, folder: &str) -> Vec<String> {
         .collect()
 }
 
+/// A server with an Inbox and one message in Sent. Returns the folders opened.
+async fn serve_sent_copy(stream: tokio::io::DuplexStream, raw: String) -> Vec<String> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut stream = BufReader::new(stream);
+    let mut opened = Vec::new();
+    let mut line = String::new();
+    while stream.read_line(&mut line).await.unwrap_or(0) > 0 {
+        let (tag, command) = line.trim_end().split_once(' ').unwrap();
+        let reply = if command.starts_with("LIST") {
+            "* LIST () \"/\" \"INBOX\"\r\n* LIST (\\Sent) \"/\" \"Sent\"\r\n".to_string()
+        } else if let Some(name) = command.strip_prefix("SELECT ") {
+            opened.push(name.trim_matches('"').to_string());
+            "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n".to_string()
+        } else if command.starts_with("UID FETCH 1:*") {
+            "* 1 FETCH (UID 5 FLAGS (\\Seen))\r\n".to_string()
+        } else if command.starts_with("UID FETCH") {
+            let size = raw.len();
+            format!("* 1 FETCH (UID 5 FLAGS (\\Seen) BODY[] {{{size}}}\r\n{raw})\r\n")
+        } else {
+            String::new()
+        };
+        let reply = format!("{reply}{tag} OK done\r\n");
+        stream.write_all(reply.as_bytes()).await.unwrap();
+        line.clear();
+    }
+    opened
+}
+
+#[tokio::test]
+async fn sent_mail_is_linked_to_the_server_copy_without_a_full_sync() {
+    let mut db = Database::open_in_memory().unwrap();
+    let account = db
+        .add_account(&AddAccountInput {
+            label: "Test".into(),
+            owner_name: "Me".into(),
+            email: "me@example.test".into(),
+            username: "me".into(),
+            password: String::new(),
+            imap_host: "localhost".into(),
+            imap_port: 143,
+            smtp_host: "localhost".into(),
+            smtp_port: 587,
+        })
+        .unwrap();
+    let sent = db
+        .insert_outgoing(
+            &account,
+            &crate::models::SendInput {
+                account_id: account.id.clone(),
+                to: "mira@example.test".into(),
+                cc: String::new(),
+                bcc: String::new(),
+                subject: "The files".into(),
+                body: "Here they are.".into(),
+                attachments: Vec::new(),
+                reply_to_id: None,
+                draft_id: None,
+            },
+            "<ours@example.test>",
+            None,
+        )
+        .unwrap()
+        .summary;
+    assert!(db.location(&sent.id).unwrap().is_none());
+
+    // Microsoft gives sent mail an id of its own.
+    let date = chrono::Utc::now().to_rfc2822();
+    let raw = format!(
+        "From: me@example.test\r\nTo: mira@example.test\r\nSubject: The files\r\n\
+         Message-ID: <theirs@server.test>\r\nDate: {date}\r\n\r\nHere they are.\r\n"
+    );
+    let (ours, theirs) = tokio::io::duplex(8192);
+    let server = tokio::spawn(serve_sent_copy(theirs, raw));
+    let db = Mutex::new(db);
+    let mut session = async_imap::Client::new(ours)
+        .login("me", "pass")
+        .await
+        .map_err(|(error, _)| error)
+        .unwrap();
+    let report = pull(&mut session, &db, &account.id, Scope::Sent)
+        .await
+        .unwrap();
+    drop(session);
+
+    assert_eq!(server.await.unwrap(), ["Sent"]);
+    assert_eq!(report.new_messages, 0);
+    let location = db.lock().unwrap().location(&sent.id).unwrap().unwrap();
+    assert_eq!((location.mailbox.as_str(), location.uid), ("Sent", Some(5)));
+    assert_eq!(location.message_id, "<theirs@server.test>");
+    assert_eq!(subjects(&db, &account.id, "sent"), ["The files"]);
+}
+
 /// Runs against a real IMAP server with plaintext sign-in, password "pass":
 /// `WINDHOVER_TEST_IMAP=127.0.0.1:31143 cargo test live_server -- --ignored`
 #[tokio::test]
@@ -364,7 +456,7 @@ async fn live_server_drafts_and_attachments() {
         .await
         .unwrap();
     assert_eq!(subjects(&db, &account, "drafts"), ["Plan", "theirs"]);
-    let location = db.lock().unwrap().location(&id).unwrap();
+    let location = db.lock().unwrap().location(&id).unwrap().unwrap();
     assert!(location.uid.is_some());
     let raw = fetch_message(&mut session, &location).await.unwrap();
     assert!(
@@ -394,7 +486,7 @@ async fn live_server_drafts_and_attachments() {
         .await
         .unwrap();
     assert_eq!(subjects(&db, &account, "drafts"), ["Plan", "theirs"]);
-    let location = db.lock().unwrap().location(&id).unwrap();
+    let location = db.lock().unwrap().location(&id).unwrap().unwrap();
     let raw = fetch_message(&mut session, &location).await.unwrap();
     assert!(
         extract_files(&raw).unwrap().1[0].1 == bytes,

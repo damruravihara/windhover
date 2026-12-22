@@ -387,6 +387,8 @@ async fn pull_folder<T: Stream>(
 pub enum Scope {
     /// Only the Inbox: cheap enough to run every couple of minutes.
     Inbox,
+    /// Only Sent, to find the server's copy of a message just sent.
+    Sent,
     Everything,
 }
 
@@ -399,8 +401,10 @@ pub async fn pull<T: Stream>(
 ) -> AppResult<PullReport> {
     let mut folders = list_folders(session).await?;
     lock(db)?.save_folders(account_id, &folders)?;
-    if scope == Scope::Inbox {
-        folders.retain(|folder| folder.role == "inbox");
+    match scope {
+        Scope::Inbox => folders.retain(|folder| folder.role == "inbox"),
+        Scope::Sent => folders.retain(|folder| folder.role == "sent"),
+        Scope::Everything => {}
     }
     let mut report = PullReport::default();
     let mut first_error = None;

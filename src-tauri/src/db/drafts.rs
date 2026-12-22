@@ -464,8 +464,11 @@ impl Database {
         }
     }
 
-    pub fn location(&self, id: &str) -> AppResult<Location> {
-        self.conn
+    /// Where the server keeps a message. A sent one has no place there until the
+    /// Sent folder has been read again.
+    pub fn location(&self, id: &str) -> AppResult<Option<Location>> {
+        Ok(self
+            .conn
             .query_row(
                 "SELECT m.account_id, m.remote_mailbox, m.remote_uid, b.uid_validity,
                         COALESCE(m.message_id, '')
@@ -483,13 +486,7 @@ impl Database {
                     })
                 },
             )
-            .optional()?
-            .ok_or_else(|| {
-                AppError::Validation(
-                    "This message has not been synced with the server yet. Sync, then try again."
-                        .into(),
-                )
-            })
+            .optional()?)
     }
 }
 

@@ -138,7 +138,7 @@ fn unsent_edits_survive_the_server_losing_the_draft() {
 
     db.reconcile(&account, &drafts, &HashMap::new()).unwrap();
     assert_eq!(db.load_draft(&id).unwrap().body, "edited");
-    assert!(db.location(&id).is_err());
+    assert!(db.location(&id).unwrap().is_none());
 
     // Without unsent edits the server decides, as for any other message.
     db.draft_uploaded(&account, &id, 2, "Drafts", "<2@x>")

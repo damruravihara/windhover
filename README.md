@@ -24,20 +24,23 @@ The screenshots show made-up mail.
 
 ## Install
 
-There is no ready-made download yet, so you build the installer yourself. You need:
+1. Download the setup file, ending in `-setup.exe`, from the newest version on the [Releases page](https://github.com/damruravihara/windhover/releases).
+2. Run it. It installs for your Windows account only and needs no administrator rights.
 
-- Windows 10 or 11 with the WebView2 runtime
-- [Rust](https://rustup.rs) stable, with the MSVC toolchain
-- [Node.js](https://nodejs.org) 20.19 or newer
+You need Windows 10 or 11, 64-bit. The setup file is not signed, so Windows may warn about an unknown publisher. To check your download, compare the output of `Get-FileHash` in PowerShell with `SHA256SUMS.txt` on the same page.
+
+To update, close Windhover and run the newer setup file. Your mail and accounts stay. To remove Windhover, first read [Removing it](PRIVACY.md#removing-it).
+
+### Build it yourself
+
+You need [Rust](https://rustup.rs) stable with the MSVC toolchain, and [Node.js](https://nodejs.org) 20.19 or newer.
 
 ```powershell
 npm ci
 npm run desktop:installer
 ```
 
-Then run the setup file in `src-tauri\target\release\bundle\nsis`. It installs for your Windows account only and needs no administrator rights. The installer is not signed, so Windows may warn about an unknown publisher.
-
-To update, close Windhover and run the newer setup file. Your mail and accounts stay. To remove Windhover, first read [Removing it](PRIVACY.md#removing-it).
+The setup file is then in `src-tauri\target\release\bundle\nsis`.
 
 ## Connect your mail
 

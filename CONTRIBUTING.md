@@ -6,7 +6,7 @@ Never put real mail, addresses, passwords or tokens in an issue, a test or a scr
 
 ## Set up
 
-Install the tools listed in the [README](README.md#install), then:
+Install the tools listed in the [README](README.md#build-it-yourself), then:
 
 ```powershell
 npm ci

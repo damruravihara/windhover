@@ -76,7 +76,7 @@ The built-in registration is for official builds. If you distribute your own ver
 - You write in plain text. Formatted drafts from other apps lose their formatting when edited here.
 - Pictures embedded in a message are not shown in place.
 - You can attach up to eight files, 10 MB each and 20 MB in total.
-- Sending, drafts and attachments have been tested with a local mail server, but not yet with Microsoft or Gmail.
+- Sending and attachments have been tried with Outlook. Saving drafts to the server has only been tested with a local mail server, and nothing has been tested with Gmail yet.
 
 ## More
 

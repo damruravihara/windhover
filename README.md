@@ -1,0 +1,90 @@
+# Windhover
+
+A calm, local-first mail app for Windows, with a glass interface and a Rust core.
+
+![The Windhover inbox](docs/screenshots/01-inbox-light.png)
+
+> **Early preview.** Windhover works, but it is young. Keep your usual mail app at hand, and read the [limits](#limits) first.
+
+## What it does
+
+- Connects to **Outlook and Microsoft 365**, **Gmail** (with an app password), and other **IMAP/SMTP** mail servers
+- Syncs all folders both ways, and works offline with the mail it has
+- Searches your mail on your own computer
+- Writes, replies and forwards with attachments, and saves drafts to your mail server
+- Checks for new mail in the background and shows Windows notifications
+- Blocks remote images until you allow them, and has no tracking or telemetry
+- Comes with five themes, each in light and dark
+
+| Dark mode | Themes |
+| --- | --- |
+| ![Dark mode](docs/screenshots/15-liquid-glass-dark.png) | ![The theme picker](docs/screenshots/13-theme-picker.png) |
+
+The screenshots show made-up mail.
+
+## Install
+
+There is no installer yet, so you build it yourself. You need:
+
+- Windows 10 or 11 with the WebView2 runtime
+- [Rust](https://rustup.rs) stable, with the MSVC toolchain
+- [Node.js](https://nodejs.org) 20.19 or newer
+
+```powershell
+npm ci
+npm run desktop:build
+.\src-tauri\target\release\windhover.exe
+```
+
+## Connect your mail
+
+**Outlook, Hotmail and Microsoft 365:** choose **Outlook / Microsoft 365** and sign in on Microsoft's page. Outlook.com may need IMAP turned on in its settings. A work or school account may need its administrator to approve the app.
+
+**Gmail:** turn on 2-Step Verification, create an [app password](https://myaccount.google.com/apppasswords), and enter it with your address.
+
+**Other servers:** enter the server names and, where your provider offers one, an app password. Connections are always encrypted.
+
+### Using your own Microsoft app registration
+
+The built-in registration is for official builds. If you distribute your own version, register an app in the [Microsoft Entra admin center](https://entra.microsoft.com):
+
+1. Allow both organizational and personal accounts.
+2. Add the **Mobile and desktop applications** platform with the redirect URI `http://localhost`. No client secret is needed.
+3. Set `WINDHOVER_MS_CLIENT_ID` to the application's client ID before you build.
+
+## Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl` `K` | Open the command palette |
+| `/` | Search |
+| `C` | Write a message |
+| `J` / `K` | Next / previous message |
+| `R` | Reply |
+| `S` | Star |
+| `U` | Mark as read or unread |
+| `E` | Archive |
+| `Delete` | Move to Trash |
+| `Ctrl` `Enter` | Send |
+| `Esc` | Close |
+
+## Limits
+
+- Only the newest 200 messages in each folder are downloaded.
+- New mail is checked every two minutes while the app is open, and not while it is closed.
+- Messages can be moved to Archive and Trash, but not yet to other folders.
+- You write in plain text. Formatted drafts from other apps lose their formatting when edited here.
+- Pictures embedded in a message are not shown in place.
+- You can attach up to eight files, 10 MB each and 20 MB in total.
+- Sending, drafts and attachments have been tested with a local mail server, but not yet with Microsoft or Gmail.
+
+## More
+
+- [How it is built](docs/ARCHITECTURE.md)
+- [Contributing](CONTRIBUTING.md)
+- [Privacy](PRIVACY.md): what is stored, and what the app connects to
+- [Security](SECURITY.md): how to report a problem privately
+
+## License
+
+[MIT](LICENSE). Bundled fonts, icons and libraries keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The "Liquid Glass" theme is an independent design and is not made or endorsed by Apple.

@@ -1,0 +1,434 @@
+use super::*;
+use crate::models::{
+    AddAccountInput, DraftContent, ListRequest, MessageSummary, OutgoingAttachment,
+    SaveDraftRequest, SetStateRequest,
+};
+use tokio::net::TcpStream;
+
+fn listed(name: &str, attributes: Vec<NameAttribute<'static>>) -> Listed {
+    Listed {
+        name: name.into(),
+        delimiter: Some("/".into()),
+        attributes,
+    }
+}
+
+fn roles(folders: &[Folder]) -> Vec<(&str, &str)> {
+    folders
+        .iter()
+        .map(|folder| (folder.name.as_str(), folder.role))
+        .collect()
+}
+
+#[test]
+fn gmail_folders_are_mapped_by_attribute_and_virtual_ones_skipped() {
+    let folders = classify(&[
+        listed("[Gmail]", vec![NameAttribute::NoSelect]),
+        listed("[Gmail]/All Mail", vec![NameAttribute::All]),
+        listed("[Gmail]/Starred", vec![NameAttribute::Flagged]),
+        listed(
+            "[Gmail]/Important",
+            vec![NameAttribute::Extension("\\Important".into())],
+        ),
+        listed("[Gmail]/Bin", vec![NameAttribute::Trash]),
+        listed("[Gmail]/Sent Mail", vec![NameAttribute::Sent]),
+        listed("INBOX", vec![]),
+        listed("Receipts", vec![]),
+    ]);
+    assert_eq!(
+        roles(&folders),
+        [
+            ("INBOX", "inbox"),
+            ("[Gmail]/Bin", "trash"),
+            ("[Gmail]/Sent Mail", "sent"),
+            ("Receipts", "custom"),
+            ("[Gmail]/All Mail", "archive"),
+        ]
+    );
+    assert!(folders.last().unwrap().all_mail);
+}
+
+#[test]
+fn folders_without_attributes_are_recognised_by_name() {
+    let folders = classify(&[
+        listed("INBOX", vec![]),
+        listed("Sent Items", vec![]),
+        listed("Deleted Items", vec![]),
+        listed("Junk Email", vec![]),
+        listed("INBOX/Drafts", vec![]),
+        listed("Clients/Sent", vec![]),
+    ]);
+    let found: HashMap<&str, &str> = roles(&folders).into_iter().collect();
+    assert_eq!(found["Sent Items"], "sent");
+    assert_eq!(found["Deleted Items"], "trash");
+    assert_eq!(found["Junk Email"], "junk");
+    assert_eq!(found["INBOX/Drafts"], "drafts");
+    assert_eq!(found["Clients/Sent"], "custom");
+}
+
+#[test]
+fn folder_names_are_decoded_for_display_only() {
+    assert_eq!(display_name("Entw&APw-rfe"), "Entwürfe");
+    assert_eq!(display_name("R&-D"), "R&D");
+    assert_eq!(display_name("Plain"), "Plain");
+}
+
+type Imap = Session<TcpStream>;
+
+async fn sign_in(address: &str, user: &str) -> Imap {
+    let stream = TcpStream::connect(address).await.expect("test server");
+    async_imap::Client::new(stream)
+        .login(user, "pass")
+        .await
+        .map_err(|(error, _)| error)
+        .expect("test sign-in")
+}
+
+async fn deliver(client: &mut Imap, folder: &str, subject: &str) {
+    let raw = format!(
+        "From: Mira <mira@example.test>\r\nTo: me@example.test\r\nSubject: {subject}\r\n\
+         Message-ID: <{subject}@example.test>\r\nDate: Tue, 17 Mar 2026 10:30:00 +0000\r\n\
+         \r\nBody of {subject}.\r\n"
+    );
+    client
+        .append(folder, None, None, raw)
+        .await
+        .expect("append");
+}
+
+/// Subject and flags of everything in a folder, as another mail app sees it.
+async fn look(client: &mut Imap, folder: &str) -> Vec<(String, bool, bool)> {
+    let mailbox = client.select(folder).await.expect("select");
+    if mailbox.exists == 0 {
+        return Vec::new();
+    }
+    let fetches = client
+        .uid_fetch("1:*", "(UID FLAGS BODY.PEEK[HEADER])")
+        .await
+        .unwrap();
+    let mut seen: Vec<_> = drain("look", fetches)
+        .await
+        .unwrap()
+        .iter()
+        .map(|fetch| {
+            let subject = parse_rfc822(fetch.header().unwrap(), 1, true, false)
+                .unwrap()
+                .subject;
+            (
+                subject,
+                fetch.flags().any(|flag| flag == Flag::Seen),
+                fetch.flags().any(|flag| flag == Flag::Flagged),
+            )
+        })
+        .collect();
+    seen.sort();
+    seen
+}
+
+async fn uid_of(client: &mut Imap, folder: &str, subject: &str) -> String {
+    client.select(folder).await.unwrap();
+    find_uid(client, &format!("<{subject}@example.test>"))
+        .await
+        .unwrap()
+        .expect("message on server")
+        .to_string()
+}
+
+fn view(db: &Mutex<Database>, account: &str, view: &str) -> Vec<MessageSummary> {
+    let mut messages = db
+        .lock()
+        .unwrap()
+        .list_messages(&ListRequest {
+            account_id: account.into(),
+            view: view.into(),
+            filter: None,
+            limit: Some(100),
+            offset: None,
+        })
+        .unwrap();
+    messages.sort_by(|a, b| a.subject.cmp(&b.subject));
+    messages
+}
+
+fn subjects(db: &Mutex<Database>, account: &str, folder: &str) -> Vec<String> {
+    view(db, account, folder)
+        .into_iter()
+        .map(|message| message.subject)
+        .collect()
+}
+
+/// Runs against a real IMAP server with plaintext sign-in, password "pass":
+/// `WINDHOVER_TEST_IMAP=127.0.0.1:31143 cargo test live_server -- --ignored`
+#[tokio::test]
+#[ignore = "needs a test IMAP server"]
+async fn live_server_two_way_sync() {
+    let address = std::env::var("WINDHOVER_TEST_IMAP").expect("WINDHOVER_TEST_IMAP");
+    let user = format!("u{}", uuid::Uuid::new_v4().simple());
+    let mut other = sign_in(&address, &user).await;
+    for folder in ["Sent", "Trash", "Projects"] {
+        other.create(folder).await.unwrap();
+    }
+    for subject in ["one", "two", "three"] {
+        deliver(&mut other, "INBOX", subject).await;
+    }
+    deliver(&mut other, "Projects", "plan").await;
+
+    let db = Database::open_in_memory().unwrap();
+    let account = db
+        .add_account(&AddAccountInput {
+            label: "Test".into(),
+            owner_name: "Me".into(),
+            email: "me@example.test".into(),
+            username: user.clone(),
+            password: String::new(),
+            imap_host: "localhost".into(),
+            imap_port: 143,
+            smtp_host: "localhost".into(),
+            smtp_port: 587,
+        })
+        .unwrap()
+        .id;
+    let db = Mutex::new(db);
+    let mut session = sign_in(&address, &user).await;
+
+    let first = pull(&mut session, &db, &account, Scope::Everything)
+        .await
+        .unwrap();
+    assert_eq!(first.new_messages, 4);
+    assert_eq!(subjects(&db, &account, "inbox"), ["one", "three", "two"]);
+    assert_eq!(subjects(&db, &account, "folder:Projects"), ["plan"]);
+    let custom = db.lock().unwrap().custom_folders(&account).unwrap();
+    assert_eq!(custom[0].name, "Projects");
+    assert_eq!(custom[0].unread, 1);
+    // A second sync downloads nothing again.
+    assert_eq!(
+        pull(&mut session, &db, &account, Scope::Everything)
+            .await
+            .unwrap()
+            .fetched,
+        0
+    );
+
+    // Read, star, archive (no Archive folder yet) and trash, then push.
+    let id = |folder: &str, subject: &str| {
+        view(&db, &account, folder)
+            .into_iter()
+            .find(|message| message.subject == subject)
+            .expect("local message")
+            .id
+    };
+    let change = |id: String, read: Option<bool>, starred: Option<bool>, folder: Option<&str>| {
+        db.lock()
+            .unwrap()
+            .set_message_state(&SetStateRequest {
+                id,
+                read,
+                starred,
+                folder: folder.map(str::to_string),
+            })
+            .unwrap();
+    };
+    let one = id("inbox", "one");
+    let three = id("inbox", "three");
+    change(one.clone(), Some(true), None, None);
+    change(id("inbox", "two"), None, Some(true), None);
+    change(three.clone(), None, None, Some("archive"));
+    change(id("folder:Projects", "plan"), None, None, Some("trash"));
+    push(&mut session, &db, &account).await.unwrap();
+    assert!(db.lock().unwrap().pending(&account).unwrap().is_empty());
+    assert_eq!(
+        look(&mut other, "INBOX").await,
+        [("one".into(), true, false), ("two".into(), false, true)]
+    );
+    assert_eq!(look(&mut other, "Archive").await.len(), 1);
+    assert_eq!(look(&mut other, "Trash").await[0].0, "plan");
+    assert!(look(&mut other, "Projects").await.is_empty());
+
+    // Moved messages keep their identity and are not duplicated.
+    pull(&mut session, &db, &account, Scope::Everything)
+        .await
+        .unwrap();
+    assert_eq!(id("archive", "three"), three);
+    assert_eq!(subjects(&db, &account, "archive"), ["three"]);
+    assert_eq!(subjects(&db, &account, "trash"), ["plan"]);
+
+    // A moved message can be moved again.
+    change(three.clone(), None, None, Some("trash"));
+    push(&mut session, &db, &account).await.unwrap();
+    assert!(look(&mut other, "Archive").await.is_empty());
+    assert_eq!(look(&mut other, "Trash").await.len(), 2);
+
+    // Changes made elsewhere arrive: unread, unstar, move and delete.
+    let uid = uid_of(&mut other, "INBOX", "one").await;
+    let done = other
+        .uid_store(&uid, "-FLAGS.SILENT (\\Seen)")
+        .await
+        .unwrap();
+    drain("store", done).await.unwrap();
+    other.uid_mv(&uid, "Projects").await.unwrap();
+    let uid = uid_of(&mut other, "INBOX", "two").await;
+    let done = other
+        .uid_store(&uid, "+FLAGS.SILENT (\\Deleted)")
+        .await
+        .unwrap();
+    drain("store", done).await.unwrap();
+    let gone = other.uid_expunge(&uid).await.unwrap();
+    drain("expunge", gone).await.unwrap();
+    pull(&mut session, &db, &account, Scope::Everything)
+        .await
+        .unwrap();
+    assert!(subjects(&db, &account, "inbox").is_empty());
+    let moved = view(&db, &account, "folder:Projects");
+    assert_eq!(moved.len(), 1);
+    assert!(!moved[0].is_read);
+}
+
+/// Drafts reach the server once, replace their older copy, and leave when done,
+/// without touching anything else in the folder.
+#[tokio::test]
+#[ignore = "needs a test IMAP server"]
+async fn live_server_drafts_and_attachments() {
+    let address = std::env::var("WINDHOVER_TEST_IMAP").expect("WINDHOVER_TEST_IMAP");
+    let user = format!("u{}", uuid::Uuid::new_v4().simple());
+    let mut other = sign_in(&address, &user).await;
+    deliver(&mut other, "INBOX", "old").await;
+
+    let db = Database::open_in_memory().unwrap();
+    let account = db
+        .add_account(&AddAccountInput {
+            label: "Test".into(),
+            owner_name: "Me".into(),
+            email: "me@example.test".into(),
+            username: user.clone(),
+            password: String::new(),
+            imap_host: "localhost".into(),
+            imap_port: 143,
+            smtp_host: "localhost".into(),
+            smtp_port: 587,
+        })
+        .unwrap()
+        .id;
+    let db = Mutex::new(db);
+    let mut session = sign_in(&address, &user).await;
+
+    // Only mail that arrives after the first sync is announced.
+    let first = pull(&mut session, &db, &account, Scope::Everything)
+        .await
+        .unwrap();
+    assert!(first.changed && first.new_inbox.is_empty());
+    deliver(&mut other, "INBOX", "fresh").await;
+    let quick = pull(&mut session, &db, &account, Scope::Inbox)
+        .await
+        .unwrap();
+    assert_eq!(quick.new_inbox.len(), 1);
+    assert_eq!(quick.new_inbox[0].subject, "fresh");
+    let idle = pull(&mut session, &db, &account, Scope::Inbox)
+        .await
+        .unwrap();
+    assert!(!idle.changed, "nothing new must mean no refresh");
+
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(300_000).collect();
+    let save = |id: Option<String>, body: &str, with_file: bool| {
+        let id = db
+            .lock()
+            .unwrap()
+            .save_draft(&SaveDraftRequest {
+                id,
+                account_id: account.clone(),
+                content: DraftContent {
+                    to: "mira@example.test".into(),
+                    subject: "Plan".into(),
+                    body: body.into(),
+                    mode: "new".into(),
+                    ..DraftContent::default()
+                },
+                attachments: with_file.then(|| {
+                    vec![OutgoingAttachment {
+                        name: "data.bin".into(),
+                        mime: "application/octet-stream".into(),
+                        size: bytes.len() as u64,
+                        data_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+                    }]
+                }),
+            })
+            .unwrap();
+        db.lock().unwrap().close_drafts(&account).unwrap();
+        id
+    };
+
+    // Uploaded once, with its file; a full sync does not duplicate it.
+    let id = save(None, "one", true);
+    push(&mut session, &db, &account).await.unwrap();
+    deliver(&mut other, "Drafts", "theirs").await;
+    pull(&mut session, &db, &account, Scope::Everything)
+        .await
+        .unwrap();
+    assert_eq!(subjects(&db, &account, "drafts"), ["Plan", "theirs"]);
+    let location = db.lock().unwrap().location(&id).unwrap();
+    assert!(location.uid.is_some());
+    let raw = fetch_message(&mut session, &location).await.unwrap();
+    assert!(
+        extract_files(&raw).unwrap().1[0].1 == bytes,
+        "same bytes back"
+    );
+
+    // A stale number must be looked up again, never trusted.
+    let mut stale = location.clone();
+    stale.uid_validity = Some(1);
+    stale.uid = Some(1);
+    assert_eq!(fetch_message(&mut session, &stale).await.unwrap(), raw);
+    let mut wrong = location.clone();
+    wrong.message_id = "<someone-else@example.test>".into();
+    assert!(fetch_message(&mut session, &wrong).await.is_err());
+
+    // Editing replaces the copy on the server and leaves the other draft alone.
+    assert_eq!(save(Some(id.clone()), "two", false), id);
+    push(&mut session, &db, &account).await.unwrap();
+    let seen: Vec<_> = look(&mut other, "Drafts")
+        .await
+        .into_iter()
+        .map(|row| row.0)
+        .collect();
+    assert_eq!(seen, ["Plan", "theirs"]);
+    pull(&mut session, &db, &account, Scope::Everything)
+        .await
+        .unwrap();
+    assert_eq!(subjects(&db, &account, "drafts"), ["Plan", "theirs"]);
+    let location = db.lock().unwrap().location(&id).unwrap();
+    let raw = fetch_message(&mut session, &location).await.unwrap();
+    assert!(
+        extract_files(&raw).unwrap().1[0].1 == bytes,
+        "files survive an edit"
+    );
+
+    // A copy still waiting to be removed does not come back in a pull.
+    db.lock().unwrap().discard_draft(&id).unwrap();
+    pull(&mut session, &db, &account, Scope::Everything)
+        .await
+        .unwrap();
+    assert_eq!(subjects(&db, &account, "drafts"), ["theirs"]);
+    push(&mut session, &db, &account).await.unwrap();
+    assert!(!db.lock().unwrap().has_changes(&account).unwrap());
+    let seen: Vec<_> = look(&mut other, "Drafts")
+        .await
+        .into_iter()
+        .map(|row| row.0)
+        .collect();
+    assert_eq!(seen, ["theirs"]);
+
+    // A draft from another app can be taken over and rewritten here.
+    let theirs = view(&db, &account, "drafts")[0].id.clone();
+    assert!(!db.lock().unwrap().load_draft(&theirs).unwrap().written_here);
+    save(Some(theirs), "mine now", false);
+    push(&mut session, &db, &account).await.unwrap();
+    pull(&mut session, &db, &account, Scope::Everything)
+        .await
+        .unwrap();
+    assert_eq!(subjects(&db, &account, "drafts"), ["Plan"]);
+    assert_eq!(look(&mut other, "Drafts").await.len(), 1);
+    assert_eq!(
+        look(&mut other, "INBOX").await.len(),
+        2,
+        "other mail is untouched"
+    );
+}

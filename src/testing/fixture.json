@@ -1,0 +1,934 @@
+{
+  "version": 1,
+  "account": {
+    "id": "demo-personal",
+    "label": "Personal",
+    "ownerName": "Avery Lane",
+    "email": "avery@windhover.example"
+  },
+  "messages": [
+    {
+      "folder": "inbox",
+      "read": false,
+      "starred": true,
+      "labels": [
+        "work"
+      ],
+      "attachments": [
+        {
+          "name": "launch-cut-v12.pdf",
+          "size": 8412160,
+          "mime": "application/pdf"
+        },
+        {
+          "name": "shot-list.csv",
+          "size": 18304,
+          "mime": "text/csv"
+        }
+      ],
+      "accent": 0,
+      "id": "demo-001",
+      "from": {
+        "name": "Mira Patel",
+        "email": "mira@halcyonfield.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "cc": [
+        {
+          "name": "Jonah Reyes",
+          "email": "jonah@halcyonfield.example"
+        }
+      ],
+      "subject": "The quiet launch: final cut for Thursday",
+      "preview": "The final cut is ready. I tightened the opening and kept the close on the product itself.",
+      "ageMinutes": 18,
+      "body": "<p>Hi Avery,</p>\n<p>The final cut is ready. I tightened the opening, moved the pricing conversation to minute 18, and kept the closing on the product itself. It now runs 11 minutes and 40 seconds.</p>\n<p>Three things I would love your eye on before we lock it:</p>\n<ul><li>The title card at 00:42. Does <strong>Less noise. More signal.</strong> feel like us, or too close to a tagline?</li><li>The handoff from the studio shots to the customer interview. It still feels one beat too quick to me.</li><li>The end card. I have the site URL, but I am not sure we need the QR code.</li></ul>\n<p>I have left comments in <a href=\"https://framefi.example/review/quiet-launch\">Frame 214 and Frame 318</a>. If you can review by 4pm tomorrow, we can export on Wednesday morning and still make the Thursday embargo.</p>\n<p>Mira</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": false,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [],
+      "accent": 1,
+      "id": "demo-002",
+      "from": {
+        "name": "Jonah Reyes",
+        "email": "jonah@halcyonfield.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "One small thing before we lock the brief",
+      "preview": "The direction is right. I would only change the opening line on page two.",
+      "ageMinutes": 52,
+      "body": "<p>Avery,</p>\n<p>I read the brief twice on the train this morning. The direction is right and the scope feels honest. I would only change the opening line on page two.</p>\n<p>Right now it says the launch is about <em>cutting through the noise</em>. That is a little defensive. What if we say what we are making room for instead?</p>\n<blockquote>We are making a quieter place for the work that deserves attention.</blockquote>\n<p>No need to rewrite the whole thing. One sentence, then send it to Mira. I think we are ready.</p>\n<p>Jonah</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": false,
+      "starred": true,
+      "labels": [
+        "reading"
+      ],
+      "attachments": [],
+      "accent": 2,
+      "id": "demo-003",
+      "from": {
+        "name": "Fieldnotes",
+        "email": "hello@fieldnotes.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "Fieldnotes No. 47: The art of the unhurried launch",
+      "preview": "Why the best launches feel inevitable rather than loud. Plus: a reading list for slow mornings.",
+      "ageMinutes": 124,
+      "body": "<p>Good morning, Avery.</p>\n<p>This week we have been thinking about the launches that do not shout. The ones that arrive with a clear point of view, a small circle of people who care, and a story that is ready to travel on its own.</p>\n<h2>Why the best launches feel inevitable</h2>\n<p>An unhurried launch is not a slow launch. It is a launch where the decisions were made early enough that the final week can be spent on care rather than repair.</p>\n<blockquote>Attention is not won by being the loudest thing in the room. It is earned by being the clearest.</blockquote>\n<p>Three practices we keep coming back to:</p>\n<ol><li><strong>Name the one idea.</strong> If a customer remembers only one sentence, decide which one it should be.</li><li><strong>Make the quiet parts visible.</strong> Show the craft, the choices, the small refusals. That is where trust lives.</li><li><strong>Leave room for the reply.</strong> A launch is the opening of a conversation, not the end of one.</li></ol>\n<h3>For the weekend</h3>\n<p>If you have twenty minutes, read <a href=\"https://fieldnotes.example/archive/forty-seven\">the full issue and its reading list</a>. Start with the piece on keeping a paper calendar.</p>\n<p>Until next week,<br>The Fieldnotes desk</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [
+        {
+          "name": "supplier-redlines.docx",
+          "size": 184320,
+          "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        }
+      ],
+      "accent": 3,
+      "id": "demo-004",
+      "from": {
+        "name": "Priya Raman",
+        "email": "priya@lumenworks.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "cc": [
+        {
+          "name": "Idris Bello",
+          "email": "idris@bellocounsel.example"
+        }
+      ],
+      "subject": "Re: Supplier agreement: redlines attached",
+      "preview": "Legal has cleared the two open clauses. I have attached the clean redlines for your signature.",
+      "ageMinutes": 188,
+      "body": "<p>Avery,</p>\n<p>Legal has cleared the two open clauses. I have attached the clean redlines for your signature. The changes are narrow:</p>\n<ul><li>The review window is now 10 business days, not 14.</li><li>Either side can renew by written notice 30 days before the term ends.</li></ul>\n<p>Idris has the original in his files if you need to compare. If you can return a signed copy by Thursday, we can still get the first order in before the end of the month.</p>\n<p>Priya</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "receipts"
+      ],
+      "attachments": [],
+      "accent": 4,
+      "id": "demo-005",
+      "from": {
+        "name": "Halcyon Coffee Roasters",
+        "email": "orders@halcyoncoffee.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "Your subscription is ready",
+      "preview": "Your Ethiopia Guji and two seasonal blends are roasting tomorrow morning.",
+      "ageMinutes": 305,
+      "body": "<p>Hi Avery,</p>\n<p>Your next delivery is tucked into tomorrow morning's roast. Here is what is on its way:</p>\n<table><tr><td>Ethiopia Guji, 250g</td><td>2 bags</td></tr><tr><td>Seasonal blend: First Light, 250g</td><td>1 bag</td></tr><tr><td>Seasonal blend: Late Afternoon, 250g</td><td>1 bag</td></tr><tr><td><strong>Total charged</strong></td><td><strong>$46.00</strong></td></tr></table>\n<p>Roasting date: tomorrow. We recommend letting the bags rest for five days before the first brew.</p>\n<p>If you need to pause or move the delivery, you can <a href=\"https://halcyoncoffee.example/subscription\">update your schedule here</a> before 6pm today.</p>\n<p>Halcyon Coffee Roasters</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": false,
+      "starred": true,
+      "labels": [
+        "personal"
+      ],
+      "attachments": [],
+      "accent": 5,
+      "id": "demo-006",
+      "from": {
+        "name": "Tobias Eng",
+        "email": "tobias@ateliereng.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        },
+        {
+          "name": "Noor Al-Sayed",
+          "email": "noor@halcyonfield.example"
+        }
+      ],
+      "subject": "Photos from the rooftop evening",
+      "preview": "I finally sorted through the roll from Thursday. The last light on the west wall is worth a look.",
+      "ageMinutes": 430,
+      "body": "<p>Avery, Noor,</p>\n<p>I finally sorted through the roll from Thursday. The last light on the west wall is worth a look. I have never seen that corner of the building turn quite that shade of orange.</p>\n<p>My favourites are the second frame of the table before anyone sat down, and the one of the kitchen door with all the shadows across it. I will bring prints to the studio next week.</p>\n<p>Thank you both for a very good evening. We should do it again before the weather turns.</p>\n<p>Tobias</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": false,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [],
+      "accent": 1,
+      "id": "demo-007",
+      "from": {
+        "name": "Idris Bello",
+        "email": "idris@bellocounsel.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "cc": [
+        {
+          "name": "Priya Raman",
+          "email": "priya@lumenworks.example"
+        }
+      ],
+      "subject": "Contract review: two open questions",
+      "preview": "The scope reads clearly now. I have two questions about renewal and the review window.",
+      "ageMinutes": 520,
+      "body": "<p>Avery,</p>\n<p>The scope reads clearly now. I have two questions before I send the final version back to Priya.</p>\n<ol><li><strong>Renewal.</strong> Should the agreement renew automatically, or only by written notice from both sides? Automatic renewal is simpler, but notice is easier to plan around.</li><li><strong>Review window.</strong> Ten business days feels workable. Do you want the clock to pause while either side is waiting for information?</li></ol>\n<p>Everything else is standard. If you reply with a yes or no to each, I can turn the redlines around this afternoon.</p>\n<p>Idris</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [
+        {
+          "name": "research-notes.md",
+          "size": 14210,
+          "mime": "text/markdown"
+        }
+      ],
+      "accent": 0,
+      "id": "demo-008",
+      "from": {
+        "name": "Noor Al-Sayed",
+        "email": "noor@halcyonfield.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "cc": [
+        {
+          "name": "Mira Patel",
+          "email": "mira@halcyonfield.example"
+        }
+      ],
+      "subject": "Customer interview notes: Maya at Fern & Fold",
+      "preview": "Three things came up again and again: setup, silence, and the feeling of being rushed.",
+      "ageMinutes": 1320,
+      "body": "<p>Hi Avery,</p>\n<p>I spoke with Maya at Fern & Fold for forty minutes yesterday. She runs a three-person studio and has tried most of the usual tools. Three things came up again and again:</p>\n<ul><li><strong>Setup.</strong> She wants to be working in under five minutes, without reading a guide.</li><li><strong>Silence.</strong> Notifications are the first thing she turns off. She does not want another product asking for her attention.</li><li><strong>Feeling rushed.</strong> Every interface she uses seems to assume she is already behind.</li></ul>\n<p>The moment that stayed with me was when she described her inbox as <em>a room she walks into</em>. She wants it to feel like a calm room, not a queue.</p>\n<p>Full notes are attached. Happy to talk through them on Monday.</p>\n<p>Noor</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "receipts"
+      ],
+      "attachments": [
+        {
+          "name": "invoice-K-2048.pdf",
+          "size": 96420,
+          "mime": "application/pdf"
+        }
+      ],
+      "accent": 3,
+      "id": "demo-009",
+      "from": {
+        "name": "Luka Horvat",
+        "email": "luka@fintools.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "Invoice #K-2048 is ready",
+      "preview": "Please find the March studio maintenance invoice below. Payment is due in fourteen days.",
+      "ageMinutes": 1640,
+      "body": "<p>Hello Avery,</p>\n<p>Please find the March studio maintenance invoice attached. The summary is below for your records.</p>\n<table><tr><td>Invoice</td><td>K-2048</td></tr><tr><td>Service</td><td>Studio maintenance, March</td></tr><tr><td>Due date</td><td>2 April</td></tr><tr><td><strong>Amount due</strong></td><td><strong>$640.00</strong></td></tr></table>\n<p>No action is needed beyond the usual bank transfer. Let me know if your accounts team needs a purchase order number added.</p>\n<p>Luka</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "reading"
+      ],
+      "attachments": [],
+      "accent": 2,
+      "id": "demo-010",
+      "from": {
+        "name": "Weekend Reading",
+        "email": "digest@weekendreading.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "Five things worth your attention this Sunday",
+      "preview": "A short walk through type, attention, and the quiet craft of finishing things.",
+      "ageMinutes": 2900,
+      "body": "<p>Hello Avery,</p>\n<p>Five calm reads for the slower half of the weekend.</p>\n<h3>1. The shape of a good afternoon</h3><p>A photographer on why the light after four is a different kind of invitation.</p>\n<h3>2. Keep the paper</h3><p>Why a paper calendar makes it easier to see the week as a whole.</p>\n<h3>3. The smallest useful typeface</h3><p>Notes on designing labels that feel found rather than manufactured.</p>\n<h3>4. A room with one chair</h3><p>The case for a place in the house that has no purpose beyond sitting.</p>\n<h3>5. Finished is a feeling</h3><p>On editing less by cutting and more by deciding.</p>\n<p>Read slowly,<br>Weekend Reading</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [],
+      "accent": 4,
+      "id": "demo-011",
+      "from": {
+        "name": "Elif Demir",
+        "email": "elif@halcyonfield.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "cc": [
+        {
+          "name": "Mira Patel",
+          "email": "mira@halcyonfield.example"
+        },
+        {
+          "name": "Noor Al-Sayed",
+          "email": "noor@halcyonfield.example"
+        },
+        {
+          "name": "Jonah Reyes",
+          "email": "jonah@halcyonfield.example"
+        },
+        {
+          "name": "Sam Okafor",
+          "email": "sam@halcyonfield.example"
+        }
+      ],
+      "subject": "Studio closed Friday for the long weekend",
+      "preview": "A small reminder that the studio will be closed this Friday. Back at the usual time on Monday.",
+      "ageMinutes": 3200,
+      "body": "<p>Hello everyone,</p>\n<p>A small reminder that the studio will be closed this Friday for the long weekend. We will be back at the usual time on Monday.</p>\n<p>The lights will be on a timer and the plants have been watered. If anything urgent comes up, please message me rather than waiting until Monday.</p>\n<p>Enjoy the extra day.</p>\n<p>Elif</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": false,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [],
+      "accent": 5,
+      "id": "demo-012",
+      "from": {
+        "name": "Sam Okafor",
+        "email": "sam@halcyonfield.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "Quick favour: one line of feedback?",
+      "preview": "I am testing a new onboarding flow and would value your first impression. It takes two minutes.",
+      "ageMinutes": 4380,
+      "body": "<p>Hey Avery,</p>\n<p>I am testing a new onboarding flow for the studio site and would value your first impression. It takes about two minutes: <a href=\"https://samokafor.example/first-look\">open the preview here</a>.</p>\n<p>No need for a full review. Just tell me the first place your eyes land, and whether the next step feels obvious.</p>\n<p>Thank you. I owe you a pastry.</p>\n<p>Sam</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "reading"
+      ],
+      "attachments": [],
+      "accent": 2,
+      "id": "demo-013",
+      "from": {
+        "name": "Commonplace",
+        "email": "dispatch@commonplace.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "On noticing what changes slowly",
+      "preview": "A letter about trees, patience, and the useful habit of looking twice.",
+      "ageMinutes": 5900,
+      "body": "<p>Avery,</p>\n<p>There is a tree at the end of my street that I have walked past for nine years. I noticed it properly for the first time last Tuesday.</p>\n<p>It had been changing the whole time, of course. Slowly enough that my eye had learned to skip it. Most of what steadies a life is like this: the friendships that do not need a calendar reminder, the notebook that always lives in the same drawer, the walk home taken without checking a screen.</p>\n<blockquote>The things that change slowly ask for a different kind of attention. Not more of it, just a little of it returned to the same place.</blockquote>\n<p>This week, try looking twice at one ordinary thing. That is the whole practice.</p>\n<p>Warmly,<br>Commonplace</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [],
+      "accent": 0,
+      "id": "demo-014",
+      "from": {
+        "name": "Mira Patel",
+        "email": "mira@halcyonfield.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        },
+        {
+          "name": "Jonah Reyes",
+          "email": "jonah@halcyonfield.example"
+        }
+      ],
+      "subject": "March retrospective: what we would keep",
+      "preview": "Before we close the month, here are the habits that made the work feel lighter.",
+      "ageMinutes": 7220,
+      "body": "<p>Avery, Jonah,</p>\n<p>Before we close the month, here are the habits I would keep:</p>\n<ul><li>Writing the hard email first, before opening anything else.</li><li>Leaving Tuesday morning without meetings.</li><li>Ending each review with one decision, not five maybe-ideas.</li><li>Keeping the feedback notes in the same place as the work.</li></ul>\n<p>I would change one thing: our Thursday check-in should be twenty minutes, not forty. The extra time has been filling itself.</p>\n<p>Mira</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "receipts"
+      ],
+      "attachments": [],
+      "accent": 4,
+      "id": "demo-015",
+      "from": {
+        "name": "Paper & Type",
+        "email": "orders@paperandtype.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "Order #PT-8812 has shipped",
+      "preview": "Your notebooks left the warehouse this morning. A tracking link is inside.",
+      "ageMinutes": 8700,
+      "body": "<p>Hi Avery,</p>\n<p>Your order is on its way. It left our warehouse this morning and should arrive within two to four working days.</p>\n<table><tr><td>Order</td><td>PT-8812</td></tr><tr><td>A6 pocket notebook, linen</td><td>2</td></tr><tr><td>A5 desk notebook, rust</td><td>1</td></tr><tr><td><strong>Total</strong></td><td><strong>$58.00</strong></td></tr></table>\n<p>You can follow it from <a href=\"https://paperandtype.example/track/PT-8812\">your order page</a>. The tracking number will update there once the parcel is scanned.</p>\n<p>Paper & Type</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "reading"
+      ],
+      "attachments": [],
+      "accent": 2,
+      "id": "demo-016",
+      "from": {
+        "name": "The Quiet Stack",
+        "email": "letters@quietstack.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "A smaller toolkit for your reading list",
+      "preview": "Six tools, one notebook, and a simple rule for deciding what to keep.",
+      "ageMinutes": 10100,
+      "body": "<p>Hello Avery,</p>\n<p>A reading list can become another inbox if you are not careful. This month we pared ours down to a notebook, one folder of links, and a single rule: if it has waited a week and still sounds interesting, keep it.</p>\n<p>Six tools that survived the cut:</p>\n<ul><li>A pocket notebook for titles heard in passing.</li><li>One plain text file for links worth returning to.</li><li>A library card, used in person.</li><li>A timer for twenty quiet minutes.</li><li>A small shelf for the books currently being read, not the ones we intend to read.</li><li>A habit of letting a good essay sit for a day before sending it on.</li></ul>\n<p>That is the whole system. It fits on an index card.</p>\n<p>The Quiet Stack</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": true,
+      "starred": true,
+      "labels": [
+        "work"
+      ],
+      "attachments": [
+        {
+          "name": "scope-signed.pdf",
+          "size": 224400,
+          "mime": "application/pdf"
+        }
+      ],
+      "accent": 1,
+      "id": "demo-017",
+      "from": {
+        "name": "Idris Bello",
+        "email": "idris@bellocounsel.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "Signed scope and kickoff notes",
+      "preview": "Countersigned and filed. The kickoff is set for Tuesday at 10.",
+      "ageMinutes": 12900,
+      "body": "<p>Avery,</p>\n<p>Countersigned and filed. The kickoff is set for Tuesday at 10 in the small meeting room. I have attached the fully signed scope for your records.</p>\n<p>For Tuesday, could you bring the list of people who will need access to the shared folder? We can sort out permissions in the first ten minutes and spend the rest on the work itself.</p>\n<p>Idris</p>"
+    },
+    {
+      "folder": "inbox",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "receipts"
+      ],
+      "attachments": [],
+      "accent": 4,
+      "id": "demo-018",
+      "from": {
+        "name": "Halcyon Coffee Roasters",
+        "email": "orders@halcyoncoffee.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "A note from our roaster",
+      "preview": "The new harvest has landed, and it is brighter than anything we roasted last year.",
+      "ageMinutes": 16000,
+      "body": "<p>Avery,</p>\n<p>The new harvest has landed, and it is brighter than anything we roasted last year. There is more stone fruit in the cup, a little less body, and a finish that stays around longer than you expect.</p>\n<p>We are sending it to subscribers first. Your next bag will be from the first roast. If you would like to add a second bag to the same delivery, just reply before Friday.</p>\n<p>From all of us at Halcyon,<br>Mara and the roasting team</p>"
+    },
+    {
+      "folder": "sent",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [],
+      "accent": 0,
+      "id": "demo-101",
+      "from": {
+        "name": "Avery Lane",
+        "email": "avery@windhover.example"
+      },
+      "to": [
+        {
+          "name": "Mira Patel",
+          "email": "mira@halcyonfield.example"
+        }
+      ],
+      "cc": [
+        {
+          "name": "Jonah Reyes",
+          "email": "jonah@halcyonfield.example"
+        }
+      ],
+      "subject": "Re: The quiet launch: final cut for Thursday",
+      "preview": "The cut lands. I left two small notes on the title card and the end frame.",
+      "ageMinutes": 8,
+      "body": "<p>Mira,</p>\n<p>The cut lands. The new opening is much clearer, and moving the pricing conversation later gives the customer story room to breathe.</p>\n<p>I left two small notes on the title card and the end frame. Neither should hold up the export. If Jonah is happy with the handoff at 06:10, we are ready from my side.</p>\n<p>Avery</p>"
+    },
+    {
+      "folder": "sent",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "personal"
+      ],
+      "attachments": [],
+      "accent": 5,
+      "id": "demo-102",
+      "from": {
+        "name": "Avery Lane",
+        "email": "avery@windhover.example"
+      },
+      "to": [
+        {
+          "name": "Tobias Eng",
+          "email": "tobias@ateliereng.example"
+        }
+      ],
+      "cc": [
+        {
+          "name": "Noor Al-Sayed",
+          "email": "noor@halcyonfield.example"
+        }
+      ],
+      "subject": "Re: Photos from the rooftop evening",
+      "preview": "These are lovely, Tobias. Number 14 is the one I keep coming back to.",
+      "ageMinutes": 395,
+      "body": "<p>Tobias,</p>\n<p>These are lovely. Number 14 is the one I keep coming back to, the table before anyone arrived. It makes me remember how quiet it was just before everyone came upstairs.</p>\n<p>Yes to prints, and yes to doing it again. Perhaps the first warm evening of next month?</p>\n<p>Avery</p>"
+    },
+    {
+      "folder": "sent",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [],
+      "accent": 4,
+      "id": "demo-103",
+      "from": {
+        "name": "Avery Lane",
+        "email": "avery@windhover.example"
+      },
+      "to": [
+        {
+          "name": "Elif Demir",
+          "email": "elif@halcyonfield.example"
+        }
+      ],
+      "cc": [
+        {
+          "name": "Mira Patel",
+          "email": "mira@halcyonfield.example"
+        }
+      ],
+      "subject": "Headcount for Friday",
+      "preview": "Six of us are in for the long lunch. I have put the booking under my name.",
+      "ageMinutes": 1460,
+      "body": "<p>Elif,</p>\n<p>Six of us are in for the long lunch on Thursday. I have put the booking under my name and asked for the table by the window.</p>\n<p>We will be out of the studio by one, so there is nothing else to close down before Friday.</p>\n<p>Avery</p>"
+    },
+    {
+      "folder": "sent",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [
+        {
+          "name": "countersigned-agreement.pdf",
+          "size": 312900,
+          "mime": "application/pdf"
+        }
+      ],
+      "accent": 3,
+      "id": "demo-104",
+      "from": {
+        "name": "Avery Lane",
+        "email": "avery@windhover.example"
+      },
+      "to": [
+        {
+          "name": "Priya Raman",
+          "email": "priya@lumenworks.example"
+        }
+      ],
+      "cc": [
+        {
+          "name": "Idris Bello",
+          "email": "idris@bellocounsel.example"
+        }
+      ],
+      "subject": "Signed and back to you",
+      "preview": "Signed copy attached. Thank you for moving the review window to ten days.",
+      "ageMinutes": 2880,
+      "body": "<p>Priya,</p>\n<p>Signed copy attached. Thank you for moving the review window to ten days; that gives us enough room without making the process feel heavy.</p>\n<p>I have copied Idris so we all have the same version on file.</p>\n<p>Avery</p>"
+    },
+    {
+      "folder": "sent",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [],
+      "accent": 0,
+      "id": "demo-105",
+      "from": {
+        "name": "Avery Lane",
+        "email": "avery@windhover.example"
+      },
+      "to": [
+        {
+          "name": "Noor Al-Sayed",
+          "email": "noor@halcyonfield.example"
+        }
+      ],
+      "cc": [
+        {
+          "name": "Mira Patel",
+          "email": "mira@halcyonfield.example"
+        }
+      ],
+      "subject": "Tuesday interview: confirmed",
+      "preview": "Tuesday at 2 works for all three of us. I have sent the calendar invite.",
+      "ageMinutes": 6000,
+      "body": "<p>Noor,</p>\n<p>Tuesday at 2 works for all three of us. I have sent the calendar invite and a short note to Maya letting her know what to expect.</p>\n<p>I am looking forward to hearing the interview in her own words. The notes you sent were already very clear.</p>\n<p>Avery</p>"
+    },
+    {
+      "folder": "drafts",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [],
+      "accent": 0,
+      "id": "demo-201",
+      "from": {
+        "name": "Avery Lane",
+        "email": "avery@windhover.example"
+      },
+      "to": [
+        {
+          "name": "Mira Patel",
+          "email": "mira@halcyonfield.example"
+        }
+      ],
+      "subject": "Launch day checklist",
+      "preview": "A quick checklist for Thursday: final export, press notes, homepage switch.",
+      "ageMinutes": 35,
+      "body": "<p>Mira,</p>\n<p>A quick checklist for Thursday:</p>\n<ul><li>Final export uploaded by 9am</li><li>Press notes sent to the five names on your list</li><li>Homepage switched at noon</li><li></li></ul>\n<p>Am I missing anything?</p>"
+    },
+    {
+      "folder": "drafts",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "personal"
+      ],
+      "attachments": [],
+      "accent": 5,
+      "id": "demo-202",
+      "from": {
+        "name": "Avery Lane",
+        "email": "avery@windhover.example"
+      },
+      "to": [
+        {
+          "name": "Tobias Eng",
+          "email": "tobias@ateliereng.example"
+        }
+      ],
+      "subject": "Coffee next week?",
+      "preview": "Are you free for a coffee next week? I owe you a proper catch-up after the rooftop evening.",
+      "ageMinutes": 1560,
+      "body": "<p>Tobias,</p>\n<p>Are you free for a coffee next week? I owe you a proper catch-up after the rooftop evening.</p>"
+    },
+    {
+      "folder": "archive",
+      "read": true,
+      "starred": true,
+      "labels": [
+        "work"
+      ],
+      "attachments": [
+        {
+          "name": "brand-principles-v3.pdf",
+          "size": 1640000,
+          "mime": "application/pdf"
+        }
+      ],
+      "accent": 3,
+      "id": "demo-301",
+      "from": {
+        "name": "Priya Raman",
+        "email": "priya@lumenworks.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "Brand principles v3",
+      "preview": "The latest version is attached. The section on voice is the one we changed most.",
+      "ageMinutes": 9000,
+      "body": "<p>Avery,</p>\n<p>The latest version is attached. The section on voice is the one we changed most. It is shorter now, and closer to the way we actually talk to people.</p>\n<p>My favourite line is still the one about making room: <em>We design for the moment after the notification.</em></p>\n<p>No rush on this one. Have a look when you have a quiet half hour.</p>\n<p>Priya</p>"
+    },
+    {
+      "folder": "archive",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "receipts"
+      ],
+      "attachments": [],
+      "accent": 4,
+      "id": "demo-302",
+      "from": {
+        "name": "Paper & Type",
+        "email": "orders@paperandtype.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "Your January order",
+      "preview": "A receipt for your January order: two desk notebooks and a box of refills.",
+      "ageMinutes": 43000,
+      "body": "<p>Hi Avery,</p>\n<p>Thank you for your January order. Here is the receipt for your records.</p>\n<table><tr><td>Order</td><td>PT-8401</td></tr><tr><td>A5 desk notebook, charcoal</td><td>2</td></tr><tr><td>Refills, pack of 3</td><td>1</td></tr><tr><td><strong>Total</strong></td><td><strong>$74.00</strong></td></tr></table>\n<p>Paper & Type</p>"
+    },
+    {
+      "folder": "archive",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "reading"
+      ],
+      "attachments": [],
+      "accent": 2,
+      "id": "demo-303",
+      "from": {
+        "name": "Commonplace",
+        "email": "dispatch@commonplace.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "The case for a paper calendar",
+      "preview": "Why the view from above the week is sometimes clearer than a list of days.",
+      "ageMinutes": 45000,
+      "body": "<p>Avery,</p>\n<p>A digital calendar is very good at telling you where you need to be. A paper one is better at showing you what kind of week you are about to have.</p>\n<p>There is a difference between knowing that Tuesday is full and seeing that the whole middle of the week has been spoken for. The view from above is what a page gives you.</p>\n<p>Try drawing the week as five boxes. Leave the empty ones empty. They have something to tell you too.</p>\n<p>Commonplace</p>"
+    },
+    {
+      "folder": "archive",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "work"
+      ],
+      "attachments": [],
+      "accent": 4,
+      "id": "demo-304",
+      "from": {
+        "name": "Elif Demir",
+        "email": "elif@halcyonfield.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "Welcome to the studio",
+      "preview": "A few practical notes for your first week: keys, coffee, and where to find things.",
+      "ageMinutes": 65000,
+      "body": "<p>Hi Avery,</p>\n<p>Welcome to the studio. A few practical notes for your first week:</p>\n<ul><li>Your key is in the blue envelope in the top drawer.</li><li>The good coffee is in the cupboard above the sink.</li><li>If you cannot find a thing, ask Sam. He has been here longest and knows where everything lives.</li></ul>\n<p>We are glad you are here.</p>\n<p>Elif</p>"
+    },
+    {
+      "folder": "junk",
+      "read": false,
+      "starred": false,
+      "labels": [],
+      "attachments": [],
+      "accent": 3,
+      "id": "demo-401",
+      "from": {
+        "name": "Parcel Alerts",
+        "email": "delivery-notice@parcel-alerts.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "Your parcel is waiting",
+      "preview": "A delivery could not be completed. Confirm your details within 24 hours.",
+      "ageMinutes": 260,
+      "body": "<p>Dear customer,</p>\n<p>We attempted to deliver a parcel today but could not complete the delivery. To arrange a new delivery time, confirm your details within 24 hours.</p>\n<p><a href=\"https://parcel-alerts.example/claim\">Confirm delivery details</a></p>\n<p>This notice was sent automatically.</p>"
+    },
+    {
+      "folder": "junk",
+      "read": false,
+      "starred": false,
+      "labels": [],
+      "attachments": [],
+      "accent": 4,
+      "id": "demo-402",
+      "from": {
+        "name": "Bright Deals",
+        "email": "offers@brightdeals.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "Last chance: 90% off this week only",
+      "preview": "Our biggest sale of the season ends at midnight. Do not miss out.",
+      "ageMinutes": 930,
+      "body": "<p>Do not miss out.</p>\n<p>Our biggest sale of the season ends at midnight. Save up to 90% on selected items when you act now.</p>\n<p><a href=\"https://brightdeals.example/weekend\">Shop the sale</a></p>"
+    },
+    {
+      "folder": "trash",
+      "read": true,
+      "starred": false,
+      "labels": [
+        "reading"
+      ],
+      "attachments": [],
+      "accent": 2,
+      "id": "demo-501",
+      "from": {
+        "name": "Weekend Reading",
+        "email": "digest@weekendreading.example"
+      },
+      "to": [
+        {
+          "name": "Avery Lane",
+          "email": "avery@windhover.example"
+        }
+      ],
+      "subject": "The Sunday edition (duplicate)",
+      "preview": "A duplicate copy of this week's Sunday edition.",
+      "ageMinutes": 3500,
+      "body": "<p>Hello Avery,</p>\n<p>This is a duplicate copy of this week's Sunday edition. You can safely ignore it.</p>\n<p>Weekend Reading</p>"
+    }
+  ]
+}

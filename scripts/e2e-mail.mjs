@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+
+// Drafts, attachments, forwarding, replies and background checks, against the
+// in-browser mail engine. Screens and themes are covered by e2e.mjs.
+
+const executablePath =
+  process.env.WINDHOVER_BROWSER ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const baseUrl = process.env.WINDHOVER_URL ?? "http://127.0.0.1:4173/";
+const browser = await chromium.launch({ executablePath, headless: true });
+const browserErrors = [];
+
+const openApp = async () => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  return page;
+};
+const ready = (page) => page.locator(".message-header h1").waitFor();
+const chooseFolder = async (page, label) => {
+  await page.locator(`.nav-item[title="${label}"]`).click();
+  await page.waitForFunction(
+    (wanted) => document.querySelector(".list-title")?.textContent === wanted,
+    label,
+  );
+  await page.waitForTimeout(250);
+};
+const openRow = async (page, id) => {
+  await page.locator(`.mail-row[data-message-id="${id}"] .mail-open`).click();
+  await page.waitForTimeout(250);
+};
+const hooks = (page, read) => page.evaluate(read);
+const drafts = (page) =>
+  page.evaluate(() =>
+    JSON.parse(localStorage.getItem("windhover.mock.v1")).messages.filter(
+      (message) => message.folder === "drafts" && message.id.startsWith("draft-"),
+    ),
+  );
+let step = 0;
+const pass = (message) => {
+  step += 1;
+  console.log(`PASS ${String(step).padStart(2, "0")}  ${message}`);
+};
+
+const page = await openApp();
+await page.goto(baseUrl, { waitUntil: "networkidle" });
+await ready(page);
+
+// 1. Escape keeps the draft; it can be reopened, changed and sent.
+const body = page.locator("#compose-body");
+await page.keyboard.press("c");
+await page.locator(".compose-sheet").waitFor();
+await page.keyboard.press("Escape");
+await page.locator(".compose-sheet").waitFor({ state: "detached" });
+assert.equal((await drafts(page)).length, 0, "an empty message leaves no draft");
+
+await page.keyboard.press("c");
+await page.locator("#compose-to").fill("mira@halcyonfield.example, half-typ");
+await page.locator("#compose-subject").fill("Unfinished");
+await body.fill("First thought");
+await page.locator('input[type="file"]').setInputFiles({
+  name: "plan.txt",
+  mimeType: "text/plain",
+  buffer: Buffer.from("plan"),
+});
+await page.locator(".compose-attachment-chip").waitFor();
+await body.focus();
+await page.keyboard.press("Escape");
+await page.getByText("Saved to Drafts.").waitFor();
+assert.equal(await page.locator(".compose-sheet").count(), 0);
+
+await page.reload({ waitUntil: "networkidle" });
+await ready(page);
+await chooseFolder(page, "Drafts");
+const [saved] = await drafts(page);
+await openRow(page, saved.id);
+await page.getByRole("button", { name: "Edit draft" }).click();
+await page.locator(".compose-sheet").waitFor();
+assert.equal(await page.locator("#compose-to").inputValue(), "mira@halcyonfield.example, half-typ");
+assert.equal(await body.inputValue(), "First thought");
+assert.equal(await page.locator(".compose-attachment-chip").count(), 1);
+await body.fill("Second thought");
+// Autosave, without closing.
+await page.waitForFunction(() =>
+  localStorage.getItem("windhover.mock.v1").includes("Second thought"),
+);
+let stored = await drafts(page);
+assert.equal(stored.length, 1, "editing must not add a second draft");
+assert.equal(stored[0].draft.attachments.length, 1, "typing must not drop the files");
+await page.locator("#compose-to").fill("mira@halcyonfield.example");
+await page.keyboard.press("Control+Enter");
+await page.getByText("Message sent.").waitFor();
+assert.equal((await drafts(page)).length, 0, "a sent draft is gone");
+let sent = await hooks(page, () => window.windhoverTest.sent.at(-1));
+assert.equal(sent.body, "Second thought");
+assert.equal(sent.attachments.length, 1);
+pass("drafts survive Escape and a restart, save while typing, and go once sent");
+
+// 2. A failed save keeps the composer open; starting another message saves this one.
+await chooseFolder(page, "Inbox");
+await page.keyboard.press("c");
+await page.locator("#compose-subject").fill("Precious");
+await hooks(page, () => (window.windhoverTest.failDrafts = true));
+await page.keyboard.press("Escape");
+await page.getByRole("alert").getByText("The disk is full").waitFor();
+assert.equal(await page.locator("#compose-subject").inputValue(), "Precious");
+await hooks(page, () => (window.windhoverTest.failDrafts = false));
+await page.locator(".compose-button").click();
+await page.waitForFunction(() => document.querySelector("#compose-subject")?.value === "");
+stored = await drafts(page);
+assert.deepEqual(stored.map((draft) => draft.subject), ["Precious"]);
+await page.locator("#compose-subject").fill("Mistake");
+page.once("dialog", (dialog) => void dialog.accept());
+await page.getByRole("button", { name: "Discard draft" }).click();
+await page.locator(".compose-sheet").waitFor({ state: "detached" });
+await page.waitForTimeout(1000);
+assert.equal((await drafts(page)).length, 1, "a discarded draft must not be saved afterwards");
+pass("a failed save keeps the text, a new message saves the old one, and Discard discards");
+
+// 3. Replies quote the original with its lines and keep the caret on top.
+await openRow(page, "demo-002");
+await page.keyboard.press("r");
+await body.waitFor();
+await page.waitForTimeout(200);
+await page.keyboard.type("Agreed.");
+const reply = await body.inputValue();
+assert.match(reply, /^Agreed\.\n\nOn .+ wrote:\n> /);
+assert.ok(reply.split("\n").filter((line) => line.startsWith("> ")).length > 1, reply);
+await page.keyboard.press("Control+Enter");
+await page.getByText("Message sent.").first().waitFor();
+sent = await hooks(page, () => window.windhoverTest.sent.at(-1));
+assert.equal(sent.replyToId, "demo-002");
+await page.keyboard.press("r");
+await body.waitFor();
+await page.keyboard.press("Escape");
+await page.locator(".compose-sheet").waitFor({ state: "detached" });
+assert.equal((await drafts(page)).length, 1, "an untouched reply is not worth a draft");
+pass("replies quote the message, start at the top and name the message they answer");
+
+// 4. Received files open and save; forwarding brings them along.
+await openRow(page, "demo-001");
+await page.getByRole("button", { name: "Open launch-cut-v12.pdf" }).click();
+await page.waitForFunction(() => window.windhoverTest.opened.length === 1);
+assert.equal(await hooks(page, () => window.windhoverTest.opened[0]), "demo-001/0");
+await page.getByRole("button", { name: "Save shot-list.csv" }).click();
+await page.getByText("Saved to Downloads as shot-list (1).csv.").waitFor();
+await page.screenshot({ path: "docs/screenshots/20-attachments.png" });
+
+await hooks(page, () => (window.windhoverTest.failFiles = true));
+await page.getByRole("button", { name: "Forward" }).click();
+await page.getByText("Adding the original files...").waitFor();
+const send = page.locator(".compose-send");
+assert.equal(await send.isDisabled(), true, "nothing may be sent without its files");
+await page.getByRole("alert").getByText("did not answer in time").waitFor();
+assert.equal(await send.isDisabled(), true);
+await hooks(page, () => (window.windhoverTest.failFiles = false));
+await page.getByRole("button", { name: "Try again" }).click();
+await page.locator(".compose-attachment-chip").nth(1).waitFor();
+assert.equal(await send.isDisabled(), false);
+await page.screenshot({ path: "docs/screenshots/21-forward.png" });
+await page.locator("#compose-to").fill("jonah@halcyonfield.example");
+await page.keyboard.press("Control+Enter");
+await page.getByText("Message forwarded.").waitFor();
+sent = await hooks(page, () => window.windhoverTest.sent.at(-1));
+assert.deepEqual(sent.attachments.map((file) => file.name), ["launch-cut-v12.pdf", "shot-list.csv"]);
+assert.equal(sent.replyToId, null, "a forward starts its own conversation");
+await page.getByRole("button", { name: "Forward" }).click();
+await page.locator(".compose-attachment-chip").nth(1).waitFor();
+await body.focus();
+await page.keyboard.press("Escape");
+await page.locator(".compose-sheet").waitFor({ state: "detached" });
+assert.equal((await drafts(page)).length, 1, "an untouched forward is not worth a draft");
+pass("attachments open and save, and forwards wait for and carry the original files");
+await page.context().close();
+
+// 5. New mail arrives without being asked for and without being marked read.
+const quiet = await openApp();
+await quiet.clock.install();
+await quiet.addInitScript(() => {
+  document.hasFocus = () => false;
+});
+await quiet.goto(baseUrl, { waitUntil: "networkidle" });
+await ready(quiet);
+const syncs = () => hooks(quiet, () => window.windhoverTest.syncs);
+assert.deepEqual((await syncs()).map((sync) => sync.inboxOnly), [false]);
+const selected = await quiet.locator(".mail-row.is-selected").getAttribute("data-message-id");
+await hooks(quiet, () =>
+  window.windhoverTest.incoming.push({ subject: "Arrived alone", fromName: "Priya Raman" }),
+);
+await quiet.clock.runFor(2 * 60_000 + 15_000);
+const arrived = quiet.locator(".mail-row", { hasText: "Arrived alone" });
+await arrived.waitFor();
+assert.equal((await syncs()).at(-1).inboxOnly, true);
+assert.equal(
+  await quiet.locator(".mail-row.is-selected").getAttribute("data-message-id"),
+  selected,
+  "the open message stays open",
+);
+assert.match(await arrived.getAttribute("class"), /is-unread/);
+const [notice] = await hooks(quiet, () => window.windhoverTest.notified);
+assert.equal(notice.messages[0].subject, "Arrived alone");
+
+await quiet.clock.runFor(15 * 60_000);
+const kinds = (await syncs()).map((sync) => sync.inboxOnly);
+assert.equal(kinds.filter((inboxOnly) => !inboxOnly).length, 2, "one full sync in 15 minutes");
+assert.ok(kinds.length >= 7 && kinds.length <= 10, `${kinds.length} checks`);
+assert.equal(await hooks(quiet, () => window.windhoverTest.notified.length), 1);
+
+// Clicking the notification opens that message, wherever the app was.
+await quiet.locator('.nav-item[title="Sent"]').click();
+await quiet.evaluate(
+  ({ accountId, messages }) => window.windhoverTest.openMessage(accountId, messages[0].id),
+  notice,
+);
+await quiet.waitForFunction(
+  () => document.querySelector(".message-header h1")?.textContent === "Arrived alone",
+);
+await quiet.context().close();
+pass("the Inbox is checked every two minutes, announces new mail and opens it from there");
+
+assert.deepEqual(browserErrors, [], browserErrors.join("\n"));
+await browser.close();
+console.log(`\n${step} checks passed.`);

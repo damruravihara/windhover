@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{title}} - Windhover</title>
+<style>
+  :root {
+    --ink: #14202b; --soft: #4a5a68; --line: rgba(255, 255, 255, .85);
+    --card: rgba(255, 255, 255, .62); --shadow: rgba(38, 66, 104, .2);
+    --page: radial-gradient(circle at 12% 8%, #a9d8ff, transparent 46%),
+            radial-gradient(circle at 88% 12%, #d3c4ff, transparent 44%),
+            radial-gradient(circle at 80% 92%, #ffdcc4, transparent 46%),
+            radial-gradient(circle at 18% 94%, #bff3e6, transparent 44%), #e9f2fb;
+    --success: #14804a; --error: #b3381b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #f5f5f6; --soft: #b4b4ba; --line: rgba(255, 255, 255, .17);
+      --card: rgba(44, 44, 47, .66); --shadow: rgba(0, 0, 0, .5);
+      --page: radial-gradient(circle at 20% 0%, #3b3b3f, transparent 50%),
+              radial-gradient(circle at 86% 100%, #303034, transparent 48%), #121213;
+      --success: #5fd39a; --error: #ff9a7c;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    min-height: 100vh; display: grid; place-items: center; padding: 24px;
+    background: var(--page) fixed; color: var(--ink);
+    font: 16px/1.55 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  }
+  main {
+    width: min(100%, 440px); padding: 32px 36px 36px; text-align: center;
+    border: 1px solid var(--line); border-radius: 28px; background: var(--card);
+    box-shadow: 0 24px 64px var(--shadow);
+    -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+    animation: rise .45s cubic-bezier(.2, .8, .2, 1) both;
+  }
+  .brand {
+    display: inline-flex; align-items: center; gap: 10px;
+    font-size: 18px; font-weight: 700; letter-spacing: -.02em;
+  }
+  .brand svg { width: 32px; height: 32px; }
+  .status { display: block; width: 72px; height: 72px; margin: 36px auto 20px; color: var(--{{state}}); }
+  .status circle { fill: currentColor; opacity: .15; }
+  .status path {
+    fill: none; stroke: currentColor; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round;
+    stroke-dasharray: 60; animation: draw .5s .2s ease-out both;
+  }
+  h1 { font-size: 27px; line-height: 1.2; letter-spacing: -.025em; text-wrap: balance; }
+  p { margin-top: 10px; color: var(--soft); text-wrap: balance; }
+  @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+  @keyframes draw { from { stroke-dashoffset: 60; } to { stroke-dashoffset: 0; } }
+  @media (prefers-reduced-motion: reduce) { *, .status path { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <rect width="64" height="64" rx="16" fill="#1e2826"/>
+      <path d="M15 43.5c8.4-1.9 14.4-7.1 18.2-15.6 1.8-4.1 4.2-7 7.3-8.9-1.2 4.1-.7 7.4 1.4 10 2.4 2.9 5.2 3.8 8.6 2.8-3.9 4.5-8 6.7-12.4 6.6-4.1-.1-7.6-1.8-10.5-5.1-2.1 4.1-6.2 7.5-12.6 10.2Z" fill="#cf552f"/>
+      <circle cx="47" cy="19" r="3" fill="#fff8f1"/>
+    </svg>
+    Windhover
+  </div>
+  <svg class="status" viewBox="0 0 72 72" aria-hidden="true">
+    <circle cx="36" cy="36" r="36"/>
+    <path d="{{icon}}"/>
+  </svg>
+  <h1>{{title}}</h1>
+  <p>{{message}}</p>
+</main>
+</body>
+</html>

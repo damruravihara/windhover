@@ -1,0 +1,45 @@
+{
+  "name": "windhover-mail",
+  "private": true,
+  "license": "MIT",
+  "version": "0.1.0",
+  "description": "Windhover is a local-first desktop mail client with a Rust core.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "build:e2e": "vite build --mode e2e --outDir dist-e2e",
+    "preview:e2e": "vite preview --outDir dist-e2e --host 127.0.0.1 --port 4173 --strictPort",
+    "tauri": "tauri",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build --no-bundle",
+    "test:e2e": "node scripts/e2e.mjs && node scripts/e2e-mail.mjs",
+    "test:desktop": "node scripts/desktop-smoke.mjs",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --lib",
+    "check:contrast": "node scripts/check-contrast.mjs",
+    "bench": "cargo run --release --manifest-path src-tauri/Cargo.toml --bin mailbench",
+    "themes:data": "node scripts/generate-themes.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/manrope": "^5.3.2",
+    "@fontsource-variable/newsreader": "^5.3.1",
+    "@phosphor-icons/react": "^2.1.10",
+    "@tanstack/react-virtual": "^3.15.4",
+    "@tauri-apps/api": "^2.13.0",
+    "dompurify": "^3.5.1",
+    "glisse": "1.0.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "playwright-core": "^1.66.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.4"
+  }
+}

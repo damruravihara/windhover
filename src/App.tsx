@@ -5,6 +5,7 @@ import { Sidebar } from "./components/Sidebar";
 import { SignInScreen } from "./components/SignInScreen";
 import { Titlebar } from "./components/Titlebar";
 import { Toasts } from "./components/Toasts";
+import { useMailboxSync } from "./lib/useMailboxSync";
 import { api, errorMessage, hasBackend } from "./lib/api";
 import { LiquidGlassContext } from "./lib/liquidGlass";
 import { formatContactList } from "./lib/contacts";
@@ -42,7 +43,6 @@ import type {
   MessageSummary,
   ResolvedTheme,
   SettingsTab,
-  SyncReport,
   ThemePreference,
   ToastKind,
   ToastMessage,
@@ -63,11 +63,6 @@ const SettingsSheet = lazy(() =>
 const SYNC_STORAGE_PREFIX = "windhover.lastSync.";
 const THEME_STORAGE_KEY = "windhover.theme";
 
-// The Inbox is checked often because that is cheap; every folder, less so.
-const INBOX_CHECK_MS = 2 * 60_000;
-const FULL_SYNC_MS = 15 * 60_000;
-/** Coming back to the window checks again, but not on every click. */
-const RETURN_CHECK_MS = 30_000;
 const AUTOSAVE_MS = 800;
 const LIST_PAGE = 200;
 
@@ -245,7 +240,6 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("accounts");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [mobileReader, setMobileReader] = useState(false);
-  const [syncing, setSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -260,11 +254,6 @@ export default function App() {
   accountsRef.current = accounts;
   const activeAccountIdRef = useRef("");
   const quietListRef = useRef(false);
-  const syncingRef = useRef(false);
-  const checkingRef = useRef(false);
-  const lastCheckRef = useRef(0);
-  const lastFullSyncRef = useRef(0);
-  const unreachableRef = useRef(new Set<string>());
 
   const activeAccount = accounts.find((account) => account.id === activeAccountId) ?? null;
   const resolvedTheme: ResolvedTheme =
@@ -317,109 +306,35 @@ export default function App() {
     }
   };
 
-  // A quiet sync (at launch) only speaks up about new mail or a problem.
-  const syncAccountById = async (accountId: string, quiet = false) => {
-    if (syncingRef.current) return;
-    syncingRef.current = true;
-    setSyncing(true);
-    try {
-      const report = await api.syncAccount(accountId);
-      storeLastSynced(accountId, report.syncedAt);
-      unreachableRef.current.delete(accountId);
-      if (accountId === activeAccountIdRef.current) {
-        setLastSyncedAt(report.syncedAt);
-        void refreshCounts(accountId);
-        setListRefresh((value) => value + 1);
+  const { status, syncNow } = useMailboxSync(
+    accounts,
+    activeAccountId,
+    (account, report, reason) => {
+      const active = account.id === activeAccountIdRef.current;
+      const manual = reason === "manual";
+      const startup = reason === "startup" && active;
+      if (!report.pushError) {
+        storeLastSynced(account.id, report.syncedAt);
+        if (active) setLastSyncedAt(report.syncedAt);
       }
-      if (report.pushError) {
-        pushToast("error", `Some changes are not on the server yet. ${report.pushError}`);
-        return;
-      }
-      if (quiet && report.newMessages === 0) return;
-      pushToast(
-        "success",
-        report.newMessages > 0
-          ? `Synced · ${report.newMessages} new.`
-          : "Your mail is up to date.",
-      );
-    } catch (error) {
-      unreachableRef.current.add(accountId);
-      pushToast("error", errorMessage(error));
-    } finally {
-      syncingRef.current = false;
-      setSyncing(false);
-    }
-  };
-
-  const applyBackgroundReport = (account: Account, report: SyncReport) => {
-    storeLastSynced(account.id, report.syncedAt);
-    if (account.id === activeAccountIdRef.current) {
-      setLastSyncedAt(report.syncedAt);
-      if (report.changed) {
+      if (active && (manual || startup || report.changed)) {
         void refreshCounts(account.id);
-        quietListRef.current = true;
+        // Recovery must not open and mark a newly arrived message as read.
+        quietListRef.current = !manual && !startup;
         setListRefresh((value) => value + 1);
       }
-    }
-    if (report.newInbox.length > 0 && !document.hasFocus()) {
-      // Without a notification the message is still there, unread.
-      void api.notifyNewMail(account.id, report.newInbox).catch(() => {});
-    }
-  };
-
-  // Checks accounts without being asked. A problem is mentioned once, not every
-  // two minutes, until that account works again.
-  const checkInBackground = async (everything: boolean, only = accountsRef.current) => {
-    if (checkingRef.current || only.length === 0) return;
-    checkingRef.current = true;
-    lastCheckRef.current = Date.now();
-    if (everything) lastFullSyncRef.current = Date.now();
-    try {
-      for (const account of only) {
-        let problem: string | null = null;
-        try {
-          const report = await api.syncAccount(account.id, !everything);
-          if (!accountsRef.current.some((entry) => entry.id === account.id)) continue;
-          applyBackgroundReport(account, report);
-          problem = report.pushError;
-        } catch (error) {
-          problem = errorMessage(error);
+      if (manual || startup) {
+        if (!report.pushError && (manual || report.newMessages > 0)) {
+          pushToast("success", report.newMessages > 0
+            ? `Synced · ${report.newMessages} new.`
+            : "Your mail is up to date.");
         }
-        if (problem === null) {
-          unreachableRef.current.delete(account.id);
-        } else if (
-          !unreachableRef.current.has(account.id) &&
-          accountsRef.current.some((entry) => entry.id === account.id)
-        ) {
-          unreachableRef.current.add(account.id);
-          pushToast("error", `${account.label} could not be checked. ${problem}`);
-        }
+      } else if (report.newInbox.length > 0 && !document.hasFocus()) {
+        void api.notifyNewMail(account.id, report.newInbox).catch(() => {});
       }
-    } finally {
-      checkingRef.current = false;
-    }
-  };
-  const checkRef = useRef(checkInBackground);
-  checkRef.current = checkInBackground;
-
-  useEffect(() => {
-    const check = (after: number) => {
-      const now = Date.now();
-      if (lastCheckRef.current === 0 || now - lastCheckRef.current < after) return;
-      if (!navigator.onLine) return;
-      void checkRef.current(now - lastFullSyncRef.current >= FULL_SYNC_MS);
-    };
-    const onReturn = () => check(RETURN_CHECK_MS);
-    // A short tick, so a check that came due while the PC slept runs promptly.
-    const timer = window.setInterval(() => check(INBOX_CHECK_MS), 10_000);
-    window.addEventListener("focus", onReturn);
-    window.addEventListener("online", onReturn);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", onReturn);
-      window.removeEventListener("online", onReturn);
-    };
-  }, []);
+    },
+    (message) => pushToast("error", message),
+  );
 
   const activateAccount = (accountId: string) => {
     activeAccountIdRef.current = accountId;
@@ -452,15 +367,10 @@ export default function App() {
         const loaded = await api.listAccounts();
         if (!alive) return;
         setAccounts(loaded);
-        lastCheckRef.current = Date.now();
-        lastFullSyncRef.current = Date.now();
         if (loaded.length > 0) {
           activeAccountIdRef.current = loaded[0].id;
           setActiveAccountId(loaded[0].id);
           setLastSyncedAt(readLastSynced(loaded[0].id));
-          void syncAccountById(loaded[0].id, true).then(() =>
-            checkRef.current(true, loaded.slice(1)),
-          );
         }
       } catch (error) {
         if (alive) setBootError(errorMessage(error));
@@ -1046,8 +956,7 @@ export default function App() {
     setAccounts((previous) => [...previous.filter((entry) => entry.id !== account.id), account]);
     setSettingsOpen(false);
     activateAccount(account.id);
-    pushToast("success", `${account.label} connected. Checking Inbox now.`);
-    void syncAccountById(account.id);
+    pushToast("success", `${account.label} connected.`);
   };
 
   const handleAccountRemoved = (accountId: string) => {
@@ -1254,15 +1163,13 @@ export default function App() {
           counts={counts}
           folders={folders}
           view={view}
-          syncing={syncing}
+          status={status}
           lastSyncedAt={lastSyncedAt}
           onViewChange={handleViewChange}
           onCompose={() => openComposeNew()}
           onOpenSettings={handleOpenSettings}
           onSelectAccount={handleAccountSelect}
-          onSync={() => {
-            if (activeAccount) void syncAccountById(activeAccount.id);
-          }}
+          onSync={syncNow}
         />
 
         {sidebarOpen && (
@@ -1361,9 +1268,7 @@ export default function App() {
               onOpenSettings={handleOpenSettings}
               onToggleTheme={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
               onCycleTheme={cycleColorTheme}
-              onSync={() => {
-                if (activeAccount) void syncAccountById(activeAccount.id);
-              }}
+              onSync={syncNow}
               onMarkAllRead={() => void handleMarkAllRead()}
               onNavigate={handleViewChange}
               onOpenMessage={handleOpenMessageFromPalette}

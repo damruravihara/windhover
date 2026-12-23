@@ -13,6 +13,8 @@ pub enum AppError {
     #[error("credential store: {0}")]
     Credentials(String),
     #[error("{0}")]
+    SignIn(String),
+    #[error("{0}")]
     Validation(String),
 }
 
@@ -26,3 +28,20 @@ impl Serialize for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+/// Only sync needs to distinguish a rejected sign-in from a broken connection.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncFailure {
+    message: String,
+    needs_sign_in: bool,
+}
+
+impl From<AppError> for SyncFailure {
+    fn from(error: AppError) -> Self {
+        Self {
+            message: error.to_string(),
+            needs_sign_in: matches!(error, AppError::SignIn(_) | AppError::Credentials(_)),
+        }
+    }
+}

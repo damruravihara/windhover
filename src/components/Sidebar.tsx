@@ -4,6 +4,7 @@ import {
   CaretUpDown,
   Check,
   CloudCheck,
+  CloudSlash,
   FileText,
   FolderSimple,
   GearSix,
@@ -23,6 +24,7 @@ import {
   type ReactNode,
 } from "react";
 import { formatSyncStatus } from "../lib/format";
+import type { SyncStatus } from "../lib/useMailboxSync";
 import { useLiquidTabs } from "../lib/liquidTabs";
 import {
   MORE_VIEWS,
@@ -38,7 +40,7 @@ interface SidebarProps {
   counts: Counts | null;
   folders: FolderInfo[];
   view: string;
-  syncing: boolean;
+  status: SyncStatus;
   lastSyncedAt: number | null;
   onViewChange: (view: string) => void;
   onCompose: () => void;
@@ -72,13 +74,24 @@ function countFor(view: string, counts: Counts | null): { value: number; hot: bo
   return { value: 0, hot: false };
 }
 
+function syncCopy(status: SyncStatus, lastSync: string) {
+  if (status.offline) return ["Offline", "Syncs on reconnect"];
+  if (status.running) return ["Syncing mail...", lastSync];
+  if (status.issue === "signin") return ["Check sign-in", "Sync paused"];
+  if (status.issue && status.retryAt) {
+    const time = new Date(status.retryAt).toLocaleTimeString();
+    return [status.issue === "pending" ? "Changes pending" : "Sync interrupted", `Retry at ${time}`];
+  }
+  return [lastSync, "Local index · ready offline"];
+}
+
 export function Sidebar({
   accounts,
   activeAccount,
   counts,
   folders,
   view,
-  syncing,
+  status,
   lastSyncedAt,
   onViewChange,
   onCompose,
@@ -89,6 +102,8 @@ export function Sidebar({
   const [menuOpen, setMenuOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const syncing = status.running && !status.offline;
+  const [title, subtitle] = syncCopy(status, formatSyncStatus(lastSyncedAt, now));
 
   const setNavRef = useLiquidTabs<HTMLDivElement>(view, '[aria-current="page"]', "y");
 
@@ -212,24 +227,18 @@ export function Sidebar({
 
       <div className="sidebar-footer">
         <div className="sidebar-status">
-          <span className="status-icon" aria-hidden="true">
-            <CloudCheck size={17} />
+          <span className="status-icon" aria-hidden="true" data-warning={status.offline || !!status.issue}>
+            {status.offline ? <CloudSlash size={17} /> : status.issue ? <WarningCircle size={17} /> : <CloudCheck size={17} />}
           </span>
-          <span className="status-copy">
-            <span className="status-title">
-              {syncing
-                ? "Syncing mail..."
-                : formatSyncStatus(lastSyncedAt, now)}
-            </span>
-            <span className="status-subtitle">
-              Local index · ready offline
-            </span>
+          <span className="status-copy" role="status" aria-atomic="true">
+            <span className="status-title">{title}</span>
+            <span className="status-subtitle">{subtitle}</span>
           </span>
           <button
             type="button"
             className="status-sync"
             onClick={onSync}
-            disabled={syncing}
+            disabled={syncing || status.offline}
             aria-label="Sync mail now"
             title="Sync mail now"
           >

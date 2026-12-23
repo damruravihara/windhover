@@ -94,11 +94,17 @@ where
             },
         )
         .await
-        .map_err(|(e, _client)| {
-            AppError::Mail(format!(
-                "The IMAP sign-in was rejected. Check that IMAP is turned on for this mailbox. ({e})"
-            ))
-        })
+        .map_err(|(e, _client)| sign_in_error(e, "Check that IMAP is turned on for this mailbox."))
+}
+
+fn sign_in_error(error: async_imap::error::Error, advice: &str) -> AppError {
+    use async_imap::error::Error;
+    match error {
+        Error::No(_) | Error::Bad(_) => {
+            AppError::SignIn(format!("The IMAP sign-in was rejected. {advice}"))
+        }
+        _ => AppError::Mail("The IMAP connection failed during sign-in. Try again.".into()),
+    }
 }
 
 fn mail_error(context: &str, error: impl std::fmt::Display) -> AppError {
@@ -138,14 +144,14 @@ pub async fn connect_imap(
         match credential {
             // async-imap reads the server greeting as part of login, skipping
             // untagged responses until LOGIN is acknowledged.
-            Credential::Password(password) => client
-                .login(username, password)
-                .await
-                .map_err(|(e, _client)| {
-                    AppError::Mail(format!(
-                        "The IMAP sign-in was rejected. Check the server, username, and app password. ({e})"
-                    ))
-                }),
+            Credential::Password(password) => {
+                client
+                    .login(username, password)
+                    .await
+                    .map_err(|(e, _client)| {
+                        sign_in_error(e, "Check the server, username, and app password.")
+                    })
+            }
             Credential::AccessToken(token) => authenticate_xoauth2(client, username, token).await,
         }
     };
@@ -507,6 +513,19 @@ pub async fn send_smtp(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_credentials_pause_sync_but_a_lost_connection_does_not() {
+        use crate::error::SyncFailure;
+        use async_imap::error::Error;
+        let failure = |error| {
+            serde_json::to_value(SyncFailure::from(sign_in_error(error, "Try again."))).unwrap()
+        };
+        let rejected = failure(Error::No("untrusted server reply".into()));
+        assert_eq!(rejected["needsSignIn"], true);
+        assert!(!rejected.to_string().contains("untrusted server reply"));
+        assert_eq!(failure(Error::ConnectionLost)["needsSignIn"], false);
+    }
 
     fn multipart_fixture() -> Vec<u8> {
         let raw = concat!(

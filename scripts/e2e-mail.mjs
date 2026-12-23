@@ -248,6 +248,109 @@ await quiet.waitForFunction(
 await quiet.context().close();
 pass("the Inbox is checked every two minutes, announces new mail and opens it from there");
 
+const recovery = await openApp();
+await recovery.clock.install();
+await recovery.goto(baseUrl, { waitUntil: "networkidle" });
+await ready(recovery);
+const status = recovery.locator(".status-title");
+const button = recovery.getByRole("button", { name: "Sync mail now" });
+const waitStatus = (text) => status.filter({ hasText: text }).waitFor();
+const attempts = () => recovery.evaluate(() => window.windhoverTest.syncs);
+const lastSuccess = () => recovery.evaluate(() => localStorage.getItem("windhover.lastSync.demo-personal"));
+const problem = (kind) => recovery.evaluate((value) => {
+  window.windhoverTest.syncProblems["demo-personal"] = value;
+}, kind);
+const initial = await lastSuccess();
+assert.ok(initial);
+await recovery.context().setOffline(true);
+await waitStatus("Offline");
+assert.equal(await button.isDisabled(), true);
+await recovery.clock.fastForward(5000);
+assert.equal((await attempts()).length, 1);
+await recovery.evaluate(() =>
+  window.windhoverTest.incoming.push({ subject: "Before interruption", fromName: "Mira" }),
+);
+await problem("interrupted");
+await recovery.context().setOffline(false);
+await waitStatus("Sync interrupted");
+await problem("connection");
+assert.equal((await attempts()).length, 2, "reconnect does not wait for the focus cooldown");
+await recovery.clock.fastForward(20000);
+assert.equal((await attempts()).length, 2);
+await recovery.clock.fastForward(20000);
+assert.equal((await attempts()).length, 3);
+await recovery.clock.fastForward(40000);
+assert.equal((await attempts()).length, 3, "the second retry waits longer");
+await problem("pending");
+await recovery.clock.fastForward(30000);
+await waitStatus("Changes pending");
+const partial = recovery.locator(".mail-row", { hasText: "Before interruption" });
+await partial.waitFor();
+assert.match(await partial.getAttribute("class"), /is-unread/);
+assert.equal((await attempts()).length, 4);
+assert.ok((await attempts()).every((call) => !call.inboxOnly), "failed full sync retries all folders");
+assert.equal(await lastSuccess(), initial, "a partial upload cannot advance the last success");
+await problem("signin");
+await button.click();
+await waitStatus("Check sign-in");
+await recovery.clock.fastForward(20 * 60000);
+assert.equal((await attempts()).length, 5, "rejected credentials pause automatic checks");
+await problem(null);
+await button.click();
+await waitStatus("Synced just now");
+assert.notEqual(await lastSuccess(), initial);
+pass("offline recovery, increasing retries, pending uploads and rejected sign-ins");
+
+await recovery.evaluate(() => {
+  window.windhoverTest.holdSync = new Promise((resolve) => { window.releaseSync = resolve; });
+});
+await button.click();
+await waitStatus("Syncing mail");
+await recovery.context().setOffline(true);
+await waitStatus("Offline");
+await recovery.context().setOffline(false);
+await waitStatus("Syncing mail");
+assert.equal((await attempts()).length, 7, "only one request runs for a mailbox");
+await recovery.evaluate(() => window.releaseSync());
+await waitStatus("Synced just now");
+assert.equal((await attempts()).length, 8, "one full check follows an interrupted request");
+pass("reconnecting during a sync queues one recovery check");
+
+await recovery.evaluate(() => {
+  const fixture = JSON.parse(localStorage.getItem("windhover.mock.v1"));
+  fixture.accounts.push({
+    ...fixture.accounts[0],
+    id: "work", label: "Work", email: "avery@work.example", username: "avery@work.example",
+  });
+  localStorage.setItem("windhover.mock.v1", JSON.stringify(fixture));
+});
+// Keep the test server reachable while simulating Windows reporting no connection at launch.
+await recovery.addInitScript(() => {
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+});
+await recovery.reload({ waitUntil: "networkidle" });
+await ready(recovery);
+await waitStatus("Offline");
+await recovery.clock.fastForward(3 * 60000);
+assert.deepEqual(await attempts(), [], "cached mail opens without starting offline checks");
+await problem("connection");
+await recovery.evaluate(() => {
+  delete navigator.onLine;
+  window.dispatchEvent(new Event("online"));
+});
+await waitStatus("Sync interrupted");
+await recovery.locator(".account-card").click();
+await recovery.getByRole("menuitemradio", { name: /Work/ }).click();
+await waitStatus("Synced just now");
+await recovery.clock.fastForward(45000);
+const calls = (id) => attempts().then((all) => all.filter((call) => call.accountId === id));
+assert.equal((await calls("demo-personal")).length, 2);
+assert.equal((await calls("work")).length, 1, "retry checks only the failed mailbox");
+await recovery.clock.fastForward(90000);
+assert.equal((await calls("work")).at(-1).inboxOnly, true, "healthy account keeps its schedule");
+await recovery.context().close();
+pass("offline startup and separate retry schedules for multiple mailboxes");
+
 const history = await openApp();
 await history.goto(baseUrl);
 await ready(history);

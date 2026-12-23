@@ -263,7 +263,9 @@ async fn request_token(form: &[(&str, &str)]) -> AppResult<TokenResponse> {
     }
     let detail = match response.json::<Failure>().await {
         Ok(failure) if failure.error == "invalid_grant" => {
-            "Your Microsoft sign-in has expired. Sign in again.".to_string()
+            return Err(AppError::SignIn(
+                "Your Microsoft sign-in has expired. Sign in again.".into(),
+            ));
         }
         Ok(failure) => failure
             .error_description

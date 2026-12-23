@@ -420,7 +420,7 @@ pub async fn sync_account(
     state: State<'_, AppState>,
     account_id: String,
     inbox_only: Option<bool>,
-) -> AppResult<SyncReport> {
+) -> Result<SyncReport, crate::error::SyncFailure> {
     let scope = match inbox_only {
         Some(true) => sync::Scope::Inbox,
         _ => sync::Scope::Everything,

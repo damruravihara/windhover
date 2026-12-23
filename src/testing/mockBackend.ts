@@ -544,10 +544,17 @@ export async function addAccount(request: AddAccountInput): Promise<Account> {
 }
 
 export async function microsoftConfig(): Promise<MicrosoftConfig> {
-  return { hasBuiltInClientId: false };
+  return {
+    hasBuiltInClientId: false,
+    approvalUrl:
+      "https://login.microsoftonline.com/organizations/v2.0/adminconsent?client_id=&scope=openid",
+  };
 }
 
-export async function signInMicrosoft(_clientId: string): Promise<Account> {
+export async function signInMicrosoft(clientId: string): Promise<Account> {
+  if (clientId.startsWith("99999999")) {
+    throw new Error("Your organization has to approve Windhover before you can sign in.");
+  }
   return createAccount({
     label: "Outlook",
     ownerName: "Avery Lane",

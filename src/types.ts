@@ -172,6 +172,8 @@ export interface FolderInfo {
 
 export interface MicrosoftConfig {
   hasBuiltInClientId: boolean;
+  /** Where an administrator approves the app for an organization. */
+  approvalUrl: string;
 }
 
 export type ThemePreference = "light" | "dark" | "system";

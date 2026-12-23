@@ -211,6 +211,14 @@ try {
   assert.equal(shell.microsoft.hasBuiltInClientId, true);
   await page.locator('.provider-option[data-provider="microsoft"]').click();
   await page.getByRole("button", { name: "Sign in with Microsoft", exact: true }).waitFor();
+  assert.match(shell.microsoft.approvalUrl, /\/organizations\/v2\.0\/adminconsent\?client_id=[0-9a-f-]{36}&/);
+  // Copying the approval message needs this. Nothing is copied here, to leave
+  // the clipboard of whoever runs the test alone.
+  const clipboard = await page.evaluate(async () => ({
+    available: typeof navigator.clipboard?.writeText === "function",
+    permission: (await navigator.permissions.query({ name: "clipboard-write" })).state,
+  }));
+  assert.deepEqual(clipboard, { available: true, permission: "granted" });
   assert.equal(await page.getByLabel("Application (client) ID").count(), 0);
   console.log("PASS  Microsoft sign-in is ready without entering a client ID.");
 

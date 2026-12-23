@@ -6,7 +6,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import {
-  useEffect,
+  useLayoutEffect,
   useRef,
   type ChangeEvent,
   type KeyboardEvent,
@@ -71,22 +71,21 @@ export function ComposeSheet({
   const subjectRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
-      if (compose.mode === "new" && !compose.to.trim()) {
-        toRef.current?.focus();
-      } else if (compose.mode === "new" && !compose.subject.trim()) {
-        subjectRef.current?.focus();
-      } else if (compose.mode === "forward" && !compose.to.trim()) {
-        toRef.current?.focus();
-      } else {
-        bodyRef.current?.focus();
-      }
-      // Write above the quoted message, not below it.
-      bodyRef.current?.setSelectionRange(0, 0);
-      if (bodyRef.current) bodyRef.current.scrollTop = 0;
-    });
-    return () => window.cancelAnimationFrame(frame);
+  // Before the next frame, not after it: by then someone may be typing in
+  // another field, and their text would end up in this one.
+  useLayoutEffect(() => {
+    if (compose.mode === "new" && !compose.to.trim()) {
+      toRef.current?.focus();
+    } else if (compose.mode === "new" && !compose.subject.trim()) {
+      subjectRef.current?.focus();
+    } else if (compose.mode === "forward" && !compose.to.trim()) {
+      toRef.current?.focus();
+    } else {
+      bodyRef.current?.focus();
+    }
+    // Write above the quoted message, not below it.
+    bodyRef.current?.setSelectionRange(0, 0);
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
     // Focus only when a new draft is opened, not on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compose.session]);

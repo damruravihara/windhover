@@ -46,6 +46,36 @@ const page = await openApp();
 await page.goto(baseUrl, { waitUntil: "networkidle" });
 await ready(page);
 
+// On a busy computer the next frame can be late. The cursor must not jump to
+// another field after someone has started typing, and the shortcut that opens
+// the message must not be typed into it.
+await page.evaluate(() => {
+  window.realFrames = [window.requestAnimationFrame, window.cancelAnimationFrame];
+  window.requestAnimationFrame = (callback) =>
+    window.setTimeout(() => callback(performance.now()), 400);
+  window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+});
+for (const round of ["first", "second"]) {
+  await page.keyboard.press("c");
+  await page.locator("#compose-subject").focus();
+  await page.keyboard.type("Busy");
+  await page.waitForTimeout(600);
+  await page.keyboard.type(" day");
+  assert.equal(await page.locator("#compose-subject").inputValue(), "Busy day", `${round} message`);
+  assert.equal(await page.locator("#compose-to").inputValue(), "", `${round} message`);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Discard" }).click();
+  await page.locator(".compose-sheet").waitFor({ state: "detached" });
+}
+await page.evaluate(() => {
+  [window.requestAnimationFrame, window.cancelAnimationFrame] = window.realFrames;
+});
+await page.keyboard.press("c");
+await page.waitForFunction(() => document.activeElement?.id === "compose-to");
+await page.keyboard.press("Escape");
+await page.locator(".compose-sheet").waitFor({ state: "detached" });
+pass("the cursor starts in To and stays where someone types, even on a slow computer");
+
 // 1. Escape keeps the draft; it can be reopened, changed and sent.
 const body = page.locator("#compose-body");
 await page.keyboard.press("c");

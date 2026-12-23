@@ -44,7 +44,7 @@ The setup file is then in `src-tauri\target\release\bundle\nsis`.
 
 ## Connect your mail
 
-**Outlook, Hotmail and Microsoft 365:** choose **Outlook / Microsoft 365** and sign in on Microsoft's page. Outlook.com may need IMAP turned on in its settings. A work or school account may need its administrator to approve the app.
+**Outlook, Hotmail and Microsoft 365:** choose **Outlook / Microsoft 365** and sign in on Microsoft's page. Outlook.com may need IMAP turned on in its settings. Most work and school accounts need an administrator to approve the app first; if yours does, Windhover gives you a message to send them.
 
 **Gmail:** turn on 2-Step Verification, create an [app password](https://myaccount.google.com/apppasswords), and enter it with your address.
 

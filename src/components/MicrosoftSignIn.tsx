@@ -2,6 +2,7 @@ import { CircleNotch, MicrosoftOutlookLogo } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../lib/api";
 import type { Account } from "../types";
+import { AdminApproval } from "./AdminApproval";
 
 const CLIENT_ID_KEY = "windhover.msClientId";
 
@@ -13,8 +14,20 @@ function readClientId(): string {
   }
 }
 
+/** The approval link for the registration in use. */
+function approvalLink(link: string, clientId: string): string {
+  if (!clientId) return link;
+  const url = new URL(link);
+  url.searchParams.set("client_id", clientId);
+  return url.href;
+}
+
 export function MicrosoftSignIn({ onAdded }: { onAdded: (account: Account) => void }) {
   const [builtIn, setBuiltIn] = useState<boolean | null>(null);
+  const [approvalUrl, setApprovalUrl] = useState("");
+  // The registration last tried. Microsoft may refuse in the browser without
+  // telling Windhover, so the help is offered from the first try on.
+  const [tried, setTried] = useState<string | null>(null);
   const [clientId, setClientId] = useState(readClientId);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +36,10 @@ export function MicrosoftSignIn({ onAdded }: { onAdded: (account: Account) => vo
   useEffect(() => {
     api
       .microsoftConfig()
-      .then((config) => setBuiltIn(config.hasBuiltInClientId))
+      .then((config) => {
+        setBuiltIn(config.hasBuiltInClientId);
+        setApprovalUrl(config.approvalUrl);
+      })
       .catch((reason) => setError(errorMessage(reason)));
     // Closing the panel abandons a sign-in that is still waiting.
     return () => {
@@ -40,6 +56,7 @@ export function MicrosoftSignIn({ onAdded }: { onAdded: (account: Account) => vo
       return;
     }
     setError(null);
+    setTried(id);
     setWaiting(true);
     waitingRef.current = true;
     try {
@@ -111,6 +128,10 @@ export function MicrosoftSignIn({ onAdded }: { onAdded: (account: Account) => vo
           </button>
         )}
       </div>
+
+      {tried !== null && approvalUrl && (
+        <AdminApproval link={approvalLink(approvalUrl, tried)} />
+      )}
     </form>
   );
 }

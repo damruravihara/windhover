@@ -189,7 +189,7 @@ export function CommandPalette({
           void errorMessage(error);
         }
       }
-    }, 160);
+    }, 90);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);

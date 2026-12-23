@@ -510,7 +510,7 @@ export default function App() {
       setSearchTerm("");
       return;
     }
-    const timer = window.setTimeout(() => setSearchTerm(trimmed), 180);
+    const timer = window.setTimeout(() => setSearchTerm(trimmed), 90);
     return () => window.clearTimeout(timer);
   }, [query]);
 

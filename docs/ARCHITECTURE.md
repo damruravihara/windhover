@@ -53,6 +53,8 @@ Search text is reduced to letters, digits and underscores in lower case before i
 
 **Conflicts.** The server wins, except where a local change is waiting.
 
+**Matching downloaded mail.** Imports first look for the exact Message-ID within the account using the existing index. Only a Sent message without a match needs the subject and time check for a local copy. Keeping those lookups separate avoids scanning the account for every downloaded message.
+
 **Folders.** The server's special-use attributes say which folder is Sent, Drafts, Junk, Trash or Archive, with common names as a fallback. Gmail's All Mail counts as the archive and keeps only messages found in no other folder.
 
 **Downloading.** Scheduled sync checks the newest messages in each folder. The list pages through cached summaries as you scroll. **Load older mail** takes the account lock and downloads one batch of missing messages from the selected folder. It uses an exclusive UID boundary so a new arrival cannot shift the next page. The boundary advances even over duplicate messages in Gmail's All Mail. Leaving the view resets the boundary. Already downloaded UIDs are skipped, so no history cursor needs to be stored in the database.
@@ -84,6 +86,8 @@ Mail is untrusted input, so it passes several layers:
 The window itself may only be moved, minimized, maximized and closed. No Tauri plugin for files, shell or HTTP is installed.
 
 ## Themes
+
+Liquid Glass uses static background gradients. Moving the gradients continuously made WebView2 redraw the glass even when the inbox was idle. Controls still animate during interaction.
 
 A theme is a set of 38 colors for light and for dark, applied as CSS variables. `npm run check:contrast` tests the text colors of each one. Liquid Glass also has its own material in `styles.css`, drawn by [Glisse](https://github.com/0kzh/glisse) layers behind the content. An element with such a layer must not have its own opacity or filter, or the glass can no longer see what is behind it.
 

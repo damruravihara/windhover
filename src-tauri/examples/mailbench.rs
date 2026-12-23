@@ -32,12 +32,38 @@ fn bench<F: FnMut() -> usize>(
     })
 }
 
+// The desktop harness starts Windhover with a fresh temporary profile, waits
+// for the empty sign-in screen, then seeds only that profile and reloads.
+fn desktop_fixture() -> Database {
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .canonicalize()
+        .unwrap();
+    let dir = std::env::current_dir().unwrap().canonicalize().unwrap();
+    assert_eq!(dir.parent(), Some(target.as_path()));
+    assert!(dir
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("bench-"));
+    let path = dir.join("windhover.db").canonicalize().unwrap();
+    assert_eq!(path.parent(), Some(dir.as_path()));
+    let db = Database::open(&path).expect("open the isolated benchmark profile");
+    assert!(db.list_accounts().unwrap().is_empty());
+    db
+}
+
 fn main() {
+    let desktop = std::env::args().nth(1).as_deref() == Some("--desktop");
     let total_messages: usize = std::env::args()
         .nth(1)
         .and_then(|value| value.parse().ok())
         .unwrap_or(25_000);
-    let mut db = Database::open_in_memory().expect("open benchmark database");
+    let mut db = if desktop {
+        desktop_fixture()
+    } else {
+        Database::open_in_memory().expect("open benchmark database")
+    };
     let account = db
         .add_account(&AddAccountInput {
             label: "Benchmark".into(),
@@ -102,6 +128,10 @@ fn main() {
         .expect("seed benchmark messages");
     let insert_ms = insert_started.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(inserted.len(), total_messages);
+    if desktop {
+        println!("Seeded {total_messages} generated messages in {insert_ms:.0} ms");
+        return;
+    }
 
     let first_message_id = db
         .list_messages(&ListRequest {

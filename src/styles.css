@@ -5275,6 +5275,47 @@ kbd {
   text-decoration: underline;
 }
 
+.admin-approval {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.admin-approval summary {
+  width: fit-content;
+  border-radius: 6px;
+  color: var(--accent-text);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.admin-approval p {
+  margin: 8px 0 12px;
+}
+
+.admin-approval-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-approval .field {
+  margin-top: 12px;
+}
+
+.admin-approval textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+}
+
 .provider-list {
   display: flex;
   flex-direction: column;

@@ -258,4 +258,6 @@ pub struct FolderInfo {
 pub struct MicrosoftConfig {
     /// True when this build carries its own client ID.
     pub has_built_in_client_id: bool,
+    /// Where an administrator approves the app for an organization.
+    pub approval_url: String,
 }

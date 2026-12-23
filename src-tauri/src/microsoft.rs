@@ -113,6 +113,29 @@ fn authorize_url(client_id: &str, redirect_uri: &str, state: &str, challenge: &s
     .into()
 }
 
+/// The page where an administrator approves the app for a whole organization.
+/// It asks for the same permissions as a sign-in.
+pub fn approval_url(client_id: &str) -> String {
+    Url::parse_with_params(
+        "https://login.microsoftonline.com/organizations/v2.0/adminconsent",
+        &[
+            ("client_id", client_id),
+            ("redirect_uri", "http://localhost"),
+            ("scope", SCOPES),
+        ],
+    )
+    .expect("the approval URL is valid")
+    .into()
+}
+
+/// Whether Microsoft refused because only an administrator may approve the app.
+fn needs_approval(error: &str, detail: &str) -> bool {
+    error == "consent_required"
+        || ["AADSTS90093", "AADSTS90094", "AADSTS90095"]
+            .iter()
+            .any(|code| detail.contains(code))
+}
+
 /// Read one HTTP request line. `None` means it was not our redirect (a favicon
 /// request, say), so the listener should keep waiting.
 fn read_callback(request_line: &str, state: &str) -> Option<AppResult<String>> {
@@ -133,7 +156,12 @@ fn read_callback(request_line: &str, state: &str) -> Option<AppResult<String>> {
         )));
     }
     if let Some(error) = error {
-        let detail = get("error_description").unwrap_or(error);
+        let detail = get("error_description").unwrap_or_else(|| error.clone());
+        if needs_approval(&error, &detail) {
+            return Some(Err(auth_error(
+                "Your organization has to approve Windhover before you can sign in.",
+            )));
+        }
         let detail = detail.lines().next().unwrap_or_default();
         return Some(Err(auth_error(format!(
             "Microsoft did not sign you in: {detail}"
@@ -385,6 +413,31 @@ mod tests {
         assert!(get("scope").contains("IMAP.AccessAsUser.All"));
         assert!(get("scope").contains("SMTP.Send"));
         assert!(get("scope").contains("offline_access"));
+    }
+
+    #[test]
+    fn approval_url_asks_for_what_a_sign_in_needs() {
+        let url = Url::parse(&approval_url("id")).unwrap();
+        assert_eq!(url.path(), "/organizations/v2.0/adminconsent");
+        let has = |name: &str, value: &str| url.query_pairs().any(|(k, v)| k == name && v == value);
+        assert!(has("client_id", "id"));
+        assert!(has("redirect_uri", "http://localhost"));
+        assert!(has("scope", SCOPES));
+    }
+
+    #[test]
+    fn a_blocked_organization_is_explained() {
+        let answer = |query: &str| {
+            read_callback(&format!("GET /?{query}&state=s1 HTTP/1.1"), "s1")
+                .unwrap()
+                .unwrap_err()
+                .to_string()
+        };
+        let blocked = "error=access_denied&error_description=AADSTS90094%3A+Admin+consent";
+        assert!(answer(blocked).contains("has to approve Windhover"));
+        assert!(answer("error=consent_required").contains("has to approve Windhover"));
+        let declined = "error=access_denied&error_description=AADSTS65004%3A+User+declined";
+        assert!(answer(declined).contains("User declined"));
     }
 
     #[test]

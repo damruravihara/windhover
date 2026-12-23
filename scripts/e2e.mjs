@@ -629,6 +629,41 @@ await page.getByRole("heading", { name: "Sign in to Windhover" }).waitFor();
 await page.locator('.provider-option[data-provider="microsoft"]').click();
 await page.getByRole("button", { name: "Sign in with Microsoft", exact: true }).click();
 await page.getByRole("alert").getByText("client) ID first").waitFor();
+
+// Some organizations only let an administrator approve an app.
+assert.equal(await page.locator(".admin-approval").count(), 0);
+await page.getByLabel("Application (client) ID").fill("99999999-2222-3333-4444-555555555555");
+await page.getByRole("button", { name: "Sign in with Microsoft", exact: true }).click();
+await page.getByRole("alert").getByText("has to approve Windhover").waitFor();
+await page.evaluate(() => {
+  window.copied = [];
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: async (text) => {
+        if (window.copyFails) throw new Error("blocked");
+        window.copied.push(text);
+      },
+    },
+  });
+});
+await page.getByText("Need admin approval").focus();
+await page.keyboard.press("Enter");
+await page.getByRole("button", { name: "Copy message" }).click();
+await page.getByText("Message copied.").waitFor();
+await page.getByRole("button", { name: "Copy only the link" }).click();
+await page.getByText("Link copied.").waitFor();
+const [approvalMessage, approvalLink] = await page.evaluate(() => window.copied);
+assert.equal(
+  new URL(approvalLink).searchParams.get("client_id"),
+  "99999999-2222-3333-4444-555555555555",
+);
+assert.ok(approvalMessage.includes(approvalLink));
+await page.evaluate(() => (window.copyFails = true));
+await page.getByRole("button", { name: "Copy message" }).click();
+assert.equal(await page.getByLabel("Copying did not work").inputValue(), approvalMessage);
+pass("a blocked organization is explained, with a message to copy for its administrator");
+
 await page.getByLabel("Application (client) ID").fill("11111111-2222-3333-4444-555555555555");
 await page.getByRole("button", { name: "Sign in with Microsoft", exact: true }).click();
 await page.locator(".sidebar").waitFor();

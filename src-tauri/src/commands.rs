@@ -317,6 +317,7 @@ pub async fn add_account(
 pub fn microsoft_config() -> MicrosoftConfig {
     MicrosoftConfig {
         has_built_in_client_id: !microsoft::BUILT_IN_CLIENT_ID.is_empty(),
+        approval_url: microsoft::approval_url(microsoft::BUILT_IN_CLIENT_ID),
     }
 }
 

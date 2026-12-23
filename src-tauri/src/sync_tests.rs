@@ -5,6 +5,26 @@ use crate::models::{
 };
 use tokio::net::TcpStream;
 
+#[test]
+fn history_skips_cached_mail_and_advances_across_gaps() {
+    let mut uids: Vec<u32> = (1..=PER_FOLDER as u32 * 3).map(|n| n * 2).collect();
+    let cached = |uid| uid > PER_FOLDER as u32 * 4;
+    let (recent, _) = select_page(uids.clone(), Page::Recent, cached);
+    assert!(recent.is_empty());
+    let (history, _) = select_page(uids.clone(), Page::Older(None), |_| false);
+    assert!(history.iter().all(|uid| !cached(*uid)));
+    let (first, next) = select_page(uids.clone(), Page::Older(None), cached);
+    assert_eq!(first.len(), PER_FOLDER);
+    assert_eq!(next, first.last().copied());
+    uids.push(99999);
+    let (second, end) = select_page(uids, Page::Older(next), |uid| uid == 4);
+    assert_eq!(second.len(), PER_FOLDER - 1);
+    assert_eq!(second.last(), Some(&2));
+    assert!(!second.contains(&4));
+    assert!(second.iter().all(|uid| *uid < next.unwrap()));
+    assert_eq!(end, None);
+}
+
 fn listed(name: &str, attributes: Vec<NameAttribute<'static>>) -> Listed {
     Listed {
         name: name.into(),
@@ -157,11 +177,12 @@ fn subjects(db: &Mutex<Database>, account: &str, folder: &str) -> Vec<String> {
         .collect()
 }
 
-/// A server with an Inbox and one message in Sent. Returns the folders opened.
-async fn serve_sent_copy(stream: tokio::io::DuplexStream, raw: String) -> Vec<String> {
+/// Only the oldest body (UID 5) should be requested, and only once.
+async fn serve_copy(stream: tokio::io::DuplexStream, raw: String, newer: usize) -> Vec<String> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let mut stream = BufReader::new(stream);
     let mut opened = Vec::new();
+    let mut fetched = false;
     let mut line = String::new();
     while stream.read_line(&mut line).await.unwrap_or(0) > 0 {
         let (tag, command) = line.trim_end().split_once(' ').unwrap();
@@ -169,10 +190,15 @@ async fn serve_sent_copy(stream: tokio::io::DuplexStream, raw: String) -> Vec<St
             "* LIST () \"/\" \"INBOX\"\r\n* LIST (\\Sent) \"/\" \"Sent\"\r\n".to_string()
         } else if let Some(name) = command.strip_prefix("SELECT ") {
             opened.push(name.trim_matches('"').to_string());
-            "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n".to_string()
+            format!("* {} EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n", newer + 1)
         } else if command.starts_with("UID FETCH 1:*") {
-            "* 1 FETCH (UID 5 FLAGS (\\Seen))\r\n".to_string()
+            (1..=newer + 1)
+                .map(|i| format!("* {i} FETCH (UID {} FLAGS (\\Seen))\r\n", i + 4))
+                .collect()
         } else if command.starts_with("UID FETCH") {
+            assert_eq!(command, "UID FETCH 5 (UID FLAGS BODY.PEEK[])");
+            assert!(!fetched);
+            fetched = true;
             let size = raw.len();
             format!("* 1 FETCH (UID 5 FLAGS (\\Seen) BODY[] {{{size}}}\r\n{raw})\r\n")
         } else {
@@ -182,12 +208,12 @@ async fn serve_sent_copy(stream: tokio::io::DuplexStream, raw: String) -> Vec<St
         stream.write_all(reply.as_bytes()).await.unwrap();
         line.clear();
     }
+    assert!(fetched);
     opened
 }
 
-#[tokio::test]
-async fn sent_mail_is_linked_to_the_server_copy_without_a_full_sync() {
-    let mut db = Database::open_in_memory().unwrap();
+fn test_account() -> (Database, crate::models::Account) {
+    let db = Database::open_in_memory().unwrap();
     let account = db
         .add_account(&AddAccountInput {
             label: "Test".into(),
@@ -201,6 +227,38 @@ async fn sent_mail_is_linked_to_the_server_copy_without_a_full_sync() {
             smtp_port: 587,
         })
         .unwrap();
+    (db, account)
+}
+
+#[tokio::test]
+async fn older_mail_only_downloads_missing_history_in_the_requested_folder() {
+    let (mut db, account) = test_account();
+    db.save_folders(&account.id, &classify(&[listed("INBOX", vec![])]))
+        .unwrap();
+    let db = Mutex::new(db);
+    let raw = "From: mira@example.test\r\nTo: me@example.test\r\nSubject: Old postcard\r\n\
+               Message-ID: <postcard@server.test>\r\n\r\nHello.\r\n";
+    let (ours, theirs) = tokio::io::duplex(8192);
+    let server = tokio::spawn(serve_copy(theirs, raw.into(), PER_FOLDER));
+    let mut session = async_imap::Client::new(ours)
+        .login("me", "pass")
+        .await
+        .map_err(|(error, _)| error)
+        .unwrap();
+    for _ in 0..2 {
+        let next = load_older(&mut session, &db, &account.id, "inbox", None)
+            .await
+            .unwrap();
+        assert_eq!(next, None);
+        assert_eq!(subjects(&db, &account.id, "inbox"), ["Old postcard"]);
+    }
+    drop(session);
+    assert_eq!(server.await.unwrap(), ["INBOX", "INBOX"]);
+}
+
+#[tokio::test]
+async fn sent_mail_is_linked_to_the_server_copy_without_a_full_sync() {
+    let (mut db, account) = test_account();
     let sent = db
         .insert_outgoing(
             &account,
@@ -229,7 +287,7 @@ async fn sent_mail_is_linked_to_the_server_copy_without_a_full_sync() {
          Message-ID: <theirs@server.test>\r\nDate: {date}\r\n\r\nHere they are.\r\n"
     );
     let (ours, theirs) = tokio::io::duplex(8192);
-    let server = tokio::spawn(serve_sent_copy(theirs, raw));
+    let server = tokio::spawn(serve_copy(theirs, raw, 0));
     let db = Mutex::new(db);
     let mut session = async_imap::Client::new(ours)
         .login("me", "pass")

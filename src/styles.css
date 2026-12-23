@@ -1208,6 +1208,13 @@ kbd {
   background-clip: content-box;
 }
 
+.mail-history {
+  padding: 16px 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .mail-virtual {
   position: relative;
   width: 100%;
@@ -1452,6 +1459,10 @@ kbd {
 
 .star-btn.is-starred {
   color: var(--accent-text);
+}
+
+.list-empty:has(+ .mail-history) {
+  min-height: calc(100% - 80px);
 }
 
 .list-empty {

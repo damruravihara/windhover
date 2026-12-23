@@ -10,7 +10,7 @@ A calm, local-first mail app for Windows, with a glass interface and a Rust core
 
 - Connects to **Outlook and Microsoft 365**, **Gmail** (with an app password), and other **IMAP/SMTP** mail servers
 - Syncs all folders both ways, and works offline with the mail it has
-- Searches your mail on your own computer
+- Searches downloaded mail on your own computer
 - Writes, replies and forwards with attachments, and saves drafts to your mail server
 - Checks for new mail in the background and shows Windows notifications
 - Blocks remote images until you allow them, and has no tracking or telemetry
@@ -76,7 +76,7 @@ The built-in registration is for official builds. If you distribute your own ver
 
 ## Limits
 
-- Only the newest 200 messages in each folder are downloaded.
+- Sync starts with recent mail. In a folder's **All** tab, scroll to the bottom and choose **Load older mail** to download another batch. Downloaded mail stays available for offline reading and search.
 - New mail is checked every two minutes while the app is open, and not while it is closed.
 - Messages can be moved to Archive and Trash, but not yet to other folders.
 - You write in plain text. Formatted drafts from other apps lose their formatting when edited here.

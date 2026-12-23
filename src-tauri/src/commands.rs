@@ -396,6 +396,23 @@ pub async fn remove_account(state: State<'_, AppState>, account_id: String) -> A
     lock_db(state.inner())?.remove_account(&account_id)
 }
 
+#[tauri::command]
+pub async fn load_older(
+    state: State<'_, AppState>,
+    account_id: String,
+    view: String,
+    before: Option<u32>,
+) -> AppResult<Option<u32>> {
+    let state = state.inner();
+    let lock = account_lock(state, &account_id);
+    let _running = lock.lock().await;
+    let account = { lock_db(state)?.get_account(&account_id)? };
+    let mut session = connect(state, &account).await?;
+    let result = sync::load_older(&mut session, &state.db, &account.id, &view, before).await;
+    logout(session).await;
+    result
+}
+
 /// Send pending changes, then bring every folder up to date, or only the Inbox
 /// for a quick check.
 #[tauri::command]

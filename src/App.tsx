@@ -69,6 +69,7 @@ const FULL_SYNC_MS = 15 * 60_000;
 /** Coming back to the window checks again, but not on every click. */
 const RETURN_CHECK_MS = 30_000;
 const AUTOSAVE_MS = 800;
+const LIST_PAGE = 200;
 
 let composeSessions = 0;
 
@@ -206,6 +207,10 @@ export default function App() {
   const [listKey, setListKey] = useState("");
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [listRefresh, setListRefresh] = useState(0);
+  const [moreCached, setMoreCached] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [historyEnd, setHistoryEnd] = useState(false);
+  const history = useRef<{ limit: number; before?: number; downloading?: boolean }>({ limit: LIST_PAGE });
   const [detailRefresh, setDetailRefresh] = useState(0);
   const [query, setQuery] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -509,6 +514,52 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [query]);
 
+  useLayoutEffect(() => {
+    history.current = { limit: LIST_PAGE };
+    setMoreCached(false);
+    setLoadingOlder(false);
+    setHistoryEnd(false);
+  }, [activeAccountId, view, filter, searchTerm]);
+
+  const loadMore = async () => {
+    if (loadingOlder || loadingList || searchTerm || !activeAccountId) return;
+    const page = history.current;
+    if (page.downloading || (!moreCached && historyEnd)) return;
+    setLoadingOlder(true);
+    page.downloading = true;
+    try {
+      if (moreCached) {
+        const batch = await api.listMessages({
+          accountId: activeAccountId, view, filter, offset: messages.length, limit: LIST_PAGE + 1,
+        });
+        if (page !== history.current) return;
+        page.limit = messages.length + LIST_PAGE;
+        setMoreCached(batch.length > LIST_PAGE);
+        setMessages((current) => {
+          const ids = new Set(current.map((message) => message.id));
+          return current.concat(batch.slice(0, LIST_PAGE).filter((message) => !ids.has(message.id)));
+        });
+        setLoadingOlder(false);
+        return;
+      }
+      const before = await api.loadOlder(activeAccountId, view, page.before);
+      if (page !== history.current) return;
+      page.before = before ?? undefined;
+      setHistoryEnd(before === null);
+      void refreshCounts(activeAccountId);
+      // Server mail can sort anywhere in the list, including between cached rows.
+      page.limit = Math.max(page.limit, messages.length + LIST_PAGE);
+      quietListRef.current = true;
+      setListRefresh((value) => value + 1);
+    } catch (error) {
+      if (page !== history.current) return;
+      setLoadingOlder(false);
+      pushToast("error", errorMessage(error));
+    } finally {
+      page.downloading = false;
+    }
+  };
+
   // Load a page of summaries for the current view, or FTS results for a query.
   useEffect(() => {
     if (!activeAccountId) return;
@@ -520,24 +571,39 @@ export default function App() {
     if (!quiet) setLoadingList(true);
     (async () => {
       try {
-        const next = searchTerm
+        let limit = history.current.limit;
+        const pending = pendingSelectRef.current;
+        const next: MessageSummary[] = searchTerm
           ? await api.searchMessages({
               accountId: activeAccountId,
               query: searchTerm,
               limit: 80,
             })
-          : await api.listMessages({
-              accountId: activeAccountId,
-              view,
-              filter,
-              limit: 250,
-            });
+          : [];
+        // Refresh the visible range in bounded queries. One extra row tells
+        // us whether scrolling can continue offline.
+        while (!searchTerm && next.length <= limit) {
+          const size = Math.min(500, limit + 1 - next.length);
+          const batch = await api.listMessages({
+            accountId: activeAccountId, view, filter, limit: size, offset: next.length,
+          });
+          if (cancelled) return;
+          next.push(...batch);
+          if (batch.length < size) break;
+          // A palette result or notification may point past the first page.
+          if (pending && next.length > limit && !next.slice(0, limit).some((row) => row.id === pending)) {
+            limit += LIST_PAGE;
+          }
+        }
         if (cancelled) return;
+        history.current.limit = limit;
+        setMoreCached(!searchTerm && next.length > limit);
+        if (!searchTerm && next.length > limit) next.pop();
+        if (!history.current.downloading) setLoadingOlder(false);
         setMessages(next);
         setListKey(searchTerm ? "search" : `${view}:${filter}`);
         setLoadingList(false);
 
-        const pending = pendingSelectRef.current;
         pendingSelectRef.current = null;
         const current = selectedIdRef.current;
         let target: string | null = null;
@@ -554,6 +620,11 @@ export default function App() {
       } catch (error) {
         if (cancelled) return;
         setLoadingList(false);
+        setLoadingOlder(false);
+        if (quiet) {
+          pushToast("error", errorMessage(error));
+          return;
+        }
         setMessages([]);
         selectMessage(null);
         pushToast("error", errorMessage(error));
@@ -1237,6 +1308,10 @@ export default function App() {
               query={query}
               searchTerm={searchTerm}
               loading={loadingList || loadingBoot}
+              moreCached={moreCached}
+              historyEnd={historyEnd}
+              loadingOlder={loadingOlder}
+              onLoadMore={() => void loadMore()}
               selectedId={selectedId}
               onSelect={handleSelectRow}
               onToggleStar={(id) => void handleToggleStar(id)}

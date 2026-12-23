@@ -41,6 +41,10 @@ interface MailListProps {
   query: string;
   searchTerm: string;
   loading: boolean;
+  moreCached: boolean;
+  historyEnd: boolean;
+  loadingOlder: boolean;
+  onLoadMore: () => void;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onToggleStar: (id: string) => void;
@@ -133,7 +137,7 @@ function EmptyState({
   if (searching) {
     icon = <Leaf size={28} weight="light" />;
     title = `No matches for "${query.trim()}"`;
-    copy = "Try a sender's name, a subject line, or one distinctive word from the message.";
+    copy = "Search covers downloaded mail. Open a folder and load older mail to search further back.";
     action = (
       <button type="button" className="btn-secondary" onClick={onClearSearch}>
         Clear search
@@ -186,6 +190,10 @@ export function MailList({
   query,
   searchTerm,
   loading,
+  moreCached,
+  historyEnd,
+  loadingOlder,
+  onLoadMore,
   selectedId,
   onSelect,
   onToggleStar,
@@ -211,7 +219,10 @@ export function MailList({
     getItemKey: (index) => rows[index]?.key ?? index,
   });
 
+  const lastSelection = useRef<string | null>(null);
   useEffect(() => {
+    if (selectedId === lastSelection.current) return;
+    lastSelection.current = selectedId;
     const index = rows.findIndex(
       (row) => row.kind === "message" && row.message.id === selectedId,
     );
@@ -229,6 +240,7 @@ export function MailList({
     messages.length,
   );
   const canMarkAllRead = !searching && unreadVisible > 0;
+  const canDownload = filter === "all" && view !== "starred" && !view.startsWith("label:");
 
   return (
     <section className="list-pane" aria-label="Message list">
@@ -288,7 +300,14 @@ export function MailList({
         </div>
       </header>
 
-      <div className="mail-scroll" ref={parentRef}>
+      <div
+        className="mail-scroll"
+        ref={parentRef}
+        onScroll={({ currentTarget }) => {
+          const { scrollTop, scrollHeight, clientHeight } = currentTarget;
+          if (moreCached && scrollHeight - scrollTop - clientHeight < 320) onLoadMore();
+        }}
+      >
         {loading && messages.length === 0 ? (
           <div className="mail-skeleton" aria-label="Loading messages">
             {Array.from({ length: 6 }, (_, index) => (
@@ -343,6 +362,17 @@ export function MailList({
                 </div>
               );
             })}
+          </div>
+        )}
+        {!loading && !searching && (moreCached || canDownload) && (
+          <div className="mail-history" role="status">
+            {historyEnd && !moreCached ? (
+              "No older mail"
+            ) : (
+              <button type="button" className="btn-secondary" disabled={loadingOlder} onClick={onLoadMore}>
+                {loadingOlder ? "Loading older mail..." : moreCached ? "Show more" : "Load older mail"}
+              </button>
+            )}
           </div>
         )}
       </div>

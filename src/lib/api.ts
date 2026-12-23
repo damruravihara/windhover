@@ -38,6 +38,10 @@ const desktop = {
     return invoke("list_messages", { request });
   },
 
+  loadOlder(accountId: string, view: string, before?: number): Promise<number | null> {
+    return invoke("load_older", { accountId, view, before });
+  },
+
   searchMessages(request: SearchRequest): Promise<MessageSummary[]> {
     return invoke("search_messages", { request });
   },

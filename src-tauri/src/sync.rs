@@ -302,13 +302,71 @@ async fn message_ids<T: Stream>(
     Ok(ids)
 }
 
+enum Page {
+    Recent,
+    Older(Option<u32>),
+}
+
+fn select_page(
+    mut uids: Vec<u32>,
+    page: Page,
+    skip: impl Fn(u32) -> bool,
+) -> (Vec<u32>, Option<u32>) {
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    match page {
+        Page::Recent => {
+            uids.truncate(PER_FOLDER);
+            uids.retain(|uid| !skip(*uid));
+            (uids, None)
+        }
+        Page::Older(before) => {
+            // Leave recent arrivals to normal sync so they still generate notifications.
+            uids.drain(..PER_FOLDER.min(uids.len()));
+            uids.retain(|uid| before.is_none_or(|end| *uid < end) && !skip(*uid));
+            let more = uids.len() > PER_FOLDER;
+            uids.truncate(PER_FOLDER);
+            // Advance even past duplicates skipped in Gmail's All Mail.
+            let next = if more { uids.last().copied() } else { None };
+            (uids, next)
+        }
+    }
+}
+
+pub async fn load_older<T: Stream>(
+    session: &mut Session<T>,
+    db: &Mutex<Database>,
+    account_id: &str,
+    view: &str,
+    before: Option<u32>,
+) -> AppResult<Option<u32>> {
+    let folders = list_folders(session).await?;
+    let folder = folders
+        .iter()
+        .find(|folder| folder.key() == view)
+        .ok_or_else(|| {
+            AppError::Validation(
+                "This folder is unavailable. Sync your account and try again.".into(),
+            )
+        })?;
+    pull_folder(
+        session,
+        db,
+        account_id,
+        folder,
+        &mut PullReport::default(),
+        Page::Older(before),
+    )
+    .await
+}
+
 async fn pull_folder<T: Stream>(
     session: &mut Session<T>,
     db: &Mutex<Database>,
     account_id: &str,
     folder: &Folder,
     report: &mut PullReport,
-) -> AppResult<()> {
+    page: Page,
+) -> AppResult<Option<u32>> {
     let context = format!("Could not open {}", display_name(&folder.name));
     let mailbox = timed(&context, session.select(&folder.name)).await?;
     let seen_before = {
@@ -324,13 +382,17 @@ async fn pull_folder<T: Stream>(
     } else {
         server_flags(session).await?
     };
-    report.changed |= lock(db)?.reconcile(account_id, folder, &server)?;
-
-    let mut wanted: Vec<u32> = server.keys().copied().collect();
-    wanted.sort_unstable_by(|a, b| b.cmp(a));
-    wanted.truncate(PER_FOLDER);
-    wanted.retain(|uid| {
-        !known.contains(uid) && !leaving.iter().any(|removal| removal.uid == Some(*uid))
+    let recent = matches!(page, Page::Recent);
+    if recent {
+        report.changed |= lock(db)?.reconcile(account_id, folder, &server)?;
+    }
+    let page = if !recent && !seen_before {
+        Page::Older(None)
+    } else {
+        page
+    };
+    let (wanted, next) = select_page(server.keys().copied().collect(), page, |uid| {
+        known.contains(&uid) || leaving.iter().any(|removal| removal.uid == Some(uid))
     });
 
     for chunk in wanted.chunks(CHUNK) {
@@ -373,13 +435,13 @@ async fn pull_folder<T: Stream>(
         let added = lock(db)?.insert_remote(account_id, &folder.name, messages)?;
         report.new_messages += added.len();
         report.changed |= !added.is_empty();
-        if folder.role == "inbox" && seen_before {
+        if recent && folder.role == "inbox" && seen_before {
             report
                 .new_inbox
                 .extend(added.into_iter().filter(|message| message.unread));
         }
     }
-    Ok(())
+    Ok(next)
 }
 
 /// Which folders a sync looks at.
@@ -410,7 +472,9 @@ pub async fn pull<T: Stream>(
     let mut first_error = None;
     for folder in &folders {
         // One folder the server will not open must not stop the others.
-        if let Err(error) = pull_folder(session, db, account_id, folder, &mut report).await {
+        if let Err(error) =
+            pull_folder(session, db, account_id, folder, &mut report, Page::Recent).await
+        {
             first_error.get_or_insert(error);
         }
     }

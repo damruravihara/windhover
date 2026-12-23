@@ -248,6 +248,43 @@ await quiet.waitForFunction(
 await quiet.context().close();
 pass("the Inbox is checked every two minutes, announces new mail and opens it from there");
 
+const history = await openApp();
+await history.goto(baseUrl);
+await ready(history);
+const original = await history.locator(".message-header h1").textContent();
+await history.evaluate(() => {
+  window.windhoverTest.older = [
+    Array.from({ length: 200 }, (_, i) => "Earlier message " + i),
+    ["Oldest postcard"],
+  ];
+  window.windhoverTest.failHistory = true;
+});
+const older = history.getByRole("button", { name: "Load older mail" });
+await older.click();
+await history.getByText("Could not download older mail. Try again.").waitFor();
+await history.evaluate(() => { window.windhoverTest.failHistory = false; });
+await older.click();
+await history.getByText("Earlier message 0", { exact: true }).waitFor();
+assert.equal(await history.locator(".message-header h1").textContent(), original);
+await older.click();
+await history.getByText("No older mail").waitFor();
+await history.getByText("Oldest postcard", { exact: true }).waitFor();
+assert.equal(await hooks(history, () => window.windhoverTest.notified.length), 0);
+await history.reload();
+await ready(history);
+await history.locator(".mail-scroll").evaluate((list) => { list.scrollTop = list.scrollHeight; });
+await history.getByRole("button", { name: "Load older mail" }).waitFor();
+await history.locator(".mail-scroll").evaluate((list) => { list.scrollTop = list.scrollHeight; });
+await history.getByText("Oldest postcard", { exact: true }).waitFor();
+assert.equal(await history.locator(".message-header h1").textContent(), original);
+await chooseFolder(history, "Sent");
+await history.keyboard.press("Control+k");
+await history.locator(".palette input").fill("Oldest postcard");
+await history.locator(".palette-item[data-message-id]").first().click();
+await history.locator(".message-header h1", { hasText: "Oldest postcard" }).waitFor();
+await history.context().close();
+pass("older mail can be retried, stays cached and does not move the selection or notify");
+
 assert.deepEqual(browserErrors, [], browserErrors.join("\n"));
 await browser.close();
 console.log(`\n${step} checks passed.`);

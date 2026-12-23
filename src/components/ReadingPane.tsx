@@ -11,6 +11,7 @@ import {
   FileCsv,
   FileDoc,
   FilePdf,
+  FolderOpen,
   Image as ImageIcon,
   Leaf,
   PaperPlaneTilt,
@@ -51,6 +52,7 @@ interface ReadingPaneProps {
   onToggleStar: (id: string) => void;
   onToggleRead: (id: string) => void;
   onMove: (id: string, folder: "archive" | "trash") => void;
+  onChooseFolder: (id: string) => void;
   onMailto: (email: string) => void;
   onCompose: () => void;
   onToast: (message: string, kind?: ToastKind) => void;
@@ -143,6 +145,7 @@ export function ReadingPane({
   onToggleStar,
   onToggleRead,
   onMove,
+  onChooseFolder,
   onMailto,
   onCompose,
   onToast,
@@ -213,13 +216,14 @@ export function ReadingPane({
             </button>
           ) : (
             <>
-              <button type="button" className="tool-button" onClick={() => onReply("reply")}>
+              <button type="button" className="tool-button" aria-label="Reply" onClick={() => onReply("reply")}>
                 <ArrowBendUpLeft size={17} />
                 <span>Reply</span>
               </button>
               <button
                 type="button"
                 className="tool-button"
+                aria-label="Reply all"
                 onClick={() => onReply("replyAll")}
               >
                 <ArrowBendDoubleUpLeft size={17} />
@@ -228,6 +232,7 @@ export function ReadingPane({
               <button
                 type="button"
                 className="tool-button"
+                aria-label="Forward"
                 onClick={() => onReply("forward")}
               >
                 <ArrowBendUpRight size={17} />
@@ -248,6 +253,18 @@ export function ReadingPane({
           >
             <Star size={18} weight={detail.isStarred ? "fill" : "regular"} />
           </button>
+          {!isDraft && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Move to folder"
+              aria-haspopup="dialog"
+              title="Move to folder (M)"
+              onClick={() => onChooseFolder(detail.id)}
+            >
+              <FolderOpen size={18} />
+            </button>
+          )}
           <button
             type="button"
             className="icon-btn"

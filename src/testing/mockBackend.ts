@@ -389,9 +389,11 @@ export async function getCounts(accountId: string): Promise<Counts> {
 
 export async function listFolders(accountId: string): Promise<FolderInfo[]> {
   // The sample account has one folder of its own.
-  return accountId === fixture.account.id
-    ? [{ id: "folder:Projects", name: "Projects", unread: 0 }]
-    : [];
+  if (accountId !== fixture.account.id) return [];
+  const unread = loadState().messages.filter(
+    (message) => message.accountId === accountId && message.folder === "folder:Projects" && !message.isRead,
+  ).length;
+  return [{ id: "folder:Projects", name: "Projects", unread }];
 }
 
 export async function sendMessage(request: SendInput): Promise<MessageDetail> {

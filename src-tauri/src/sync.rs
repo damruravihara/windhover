@@ -462,13 +462,16 @@ pub async fn pull<T: Stream>(
     scope: Scope,
 ) -> AppResult<PullReport> {
     let mut folders = list_folders(session).await?;
-    lock(db)?.save_folders(account_id, &folders)?;
+    let changed = lock(db)?.save_folders(account_id, &folders)?;
     match scope {
         Scope::Inbox => folders.retain(|folder| folder.role == "inbox"),
         Scope::Sent => folders.retain(|folder| folder.role == "sent"),
         Scope::Everything => {}
     }
-    let mut report = PullReport::default();
+    let mut report = PullReport {
+        changed,
+        ..Default::default()
+    };
     let mut first_error = None;
     for folder in &folders {
         // One folder the server will not open must not stop the others.
@@ -524,7 +527,7 @@ async fn target_folder<T: Stream>(
         "drafts" => ("drafts", "Drafts"),
         _ => {
             return Err(AppError::Mail(
-                "The destination folder no longer exists on the server.".into(),
+                "The destination folder is no longer available. Choose another folder.".into(),
             ))
         }
     };

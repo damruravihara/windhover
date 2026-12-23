@@ -10,6 +10,7 @@ A calm, local-first mail app for Windows, with a glass interface and a Rust core
 
 - Connects to **Outlook and Microsoft 365**, **Gmail** (with an app password), and other **IMAP/SMTP** mail servers
 - Syncs all folders both ways, and works offline with the mail it has
+- Moves mail to built-in folders and your own server folders, even offline
 - Searches downloaded mail on your own computer
 - Writes, replies and forwards with attachments, and saves drafts to your mail server
 - Checks for new mail in the background and shows Windows notifications
@@ -70,16 +71,22 @@ The built-in registration is for official builds. If you distribute your own ver
 | `S` | Star |
 | `U` | Mark as read or unread |
 | `E` | Archive |
+| `M` | Move to a folder |
 | `Delete` | Move to Trash |
 | `Ctrl` `Enter` | Send |
 | `Esc` | Close |
+
+## Moving mail
+
+Open a message and choose **Move to folder** in the toolbar or press **M**. Type part of a folder name, then choose it with the arrow keys and **Enter**. Press **Esc** to cancel. You can also click a folder.
+
+The picker shows destinations in the current mailbox, including your own folders from the last sync. Starred is a filtered view. Drafts use the separate draft editor. Moves are saved locally and sync when you reconnect. If a custom destination disappears before the move reaches the server, check the original folder.
 
 ## Limits
 
 - Sync starts with recent mail. In a folder's **All** tab, scroll to the bottom and choose **Load older mail** to download another batch. Downloaded mail stays available for offline reading and search.
 - Windhover checks for mail while open, including when minimized. You can read downloaded mail offline. When the connection returns, Windhover checks all folders and tries to upload pending changes.
 - The sidebar shows the next retry after a sync problem. Choose **Sync mail now** to try sooner. If you see **Check sign-in**, check your account settings and try syncing manually. Windhover never automatically resends an outgoing email.
-- Messages can be moved to Archive and Trash, but not yet to other folders.
 - You write in plain text. Formatted drafts from other apps lose their formatting when edited here.
 - Pictures embedded in a message are not shown in place.
 - You can attach up to eight files, 10 MB each and 20 MB in total.

@@ -231,6 +231,71 @@ fn test_account() -> (Database, crate::models::Account) {
 }
 
 #[tokio::test]
+async fn offline_move_uses_the_server_name_and_links_the_new_uid() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (mut db, account) = test_account();
+    let folders = classify(&[listed("INBOX", vec![]), listed("Work/Team A", vec![])]);
+    db.save_folders(&account.id, &folders).unwrap();
+    let raw = b"From: a@sender.test\r\nSubject: Agenda\r\nMessage-ID: <plan@sender.test>\r\n\r\nHi";
+    let message = parse_rfc822(raw, 42, false, true).unwrap();
+    let added = db
+        .insert_remote(&account.id, "INBOX", vec![message])
+        .unwrap();
+    let id = added[0].id.clone();
+    db.set_message_state(&SetStateRequest {
+        id: id.clone(),
+        folder: Some("folder:Work/Team A".into()),
+        read: None,
+        starred: None,
+    })
+    .unwrap();
+    let db = Mutex::new(db);
+    let (client, server) = tokio::io::duplex(8192);
+    let task = tokio::spawn(async move {
+        let mut stream = BufReader::new(server);
+        let mut line = String::new();
+        let mut moves = Vec::new();
+        while stream.read_line(&mut line).await.unwrap_or(0) > 0 {
+            let (tag, command) = line.trim_end().split_once(' ').unwrap();
+            let data = if command.starts_with("CAPABILITY") {
+                "* CAPABILITY IMAP4rev1 MOVE\r\n"
+            } else if command.starts_with("LIST") {
+                "* LIST () \"/\" \"INBOX\"\r\n* LIST () \"/\" \"Work/Team A\"\r\n"
+            } else if command.starts_with("SELECT") {
+                "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n"
+            } else if command.starts_with("UID MOVE") {
+                moves.push(command.to_string());
+                ""
+            } else if command.starts_with("UID SEARCH") {
+                "* SEARCH 88\r\n"
+            } else {
+                ""
+            };
+            stream
+                .write_all(format!("{data}{tag} OK done\r\n").as_bytes())
+                .await
+                .unwrap();
+            line.clear();
+        }
+        moves
+    });
+    let mut session = async_imap::Client::new(client)
+        .login("me", "pass")
+        .await
+        .map_err(|(error, _)| error)
+        .unwrap();
+    push(&mut session, &db, &account.id).await.unwrap();
+    push(&mut session, &db, &account.id).await.unwrap();
+    drop(session);
+    assert_eq!(task.await.unwrap(), ["UID MOVE 42 \"Work/Team A\""]);
+    let db = db.lock().unwrap();
+    let location = db.location(&id).unwrap().unwrap();
+    assert_eq!(location.mailbox, "Work/Team A");
+    assert_eq!(location.uid, Some(88));
+    assert!(db.pending(&account.id).unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn older_mail_only_downloads_missing_history_in_the_requested_folder() {
     let (mut db, account) = test_account();
     db.save_folders(&account.id, &classify(&[listed("INBOX", vec![])]))

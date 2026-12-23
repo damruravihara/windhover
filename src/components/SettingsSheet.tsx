@@ -61,6 +61,7 @@ const SHORTCUTS: { label: string; keys: string[] }[] = [
   { label: "Toggle read and unread", keys: ["U"] },
   { label: "Reply to the open message", keys: ["R"] },
   { label: "Archive the open message", keys: ["E"] },
+  { label: "Move the open message to a folder", keys: ["M"] },
   { label: "Move the open message to Trash", keys: ["Delete"] },
   { label: "Send from the composer", keys: ["Ctrl", "Enter"] },
   { label: "Close a dialog or the composer", keys: ["Esc"] },

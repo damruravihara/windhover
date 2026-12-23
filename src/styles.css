@@ -2524,6 +2524,32 @@ kbd {
   justify-content: flex-end;
 }
 
+.move-dialog {
+  width: min(440px, calc(100vw - 32px));
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.move-dialog::backdrop {
+  background: rgba(10, 16, 14, 0.5);
+  backdrop-filter: blur(4px);
+}
+
+.move-dialog .palette {
+  width: 100%;
+}
+
+.move-dialog .palette-item {
+  cursor: pointer;
+}
+
+.move-dialog .palette-foot {
+  flex-wrap: wrap;
+}
+
 .palette {
   display: flex;
   flex-direction: column;
@@ -4702,6 +4728,22 @@ kbd {
 }
 
 @media (max-width: 520px) {
+  .reader-toolbar .icon-btn {
+    width: 30px;
+  }
+
+  .reader-toolbar .tool-divider {
+    display: none;
+  }
+
+  .reader-toolbar .toolbar-group {
+    gap: 0;
+  }
+
+  .reader-toolbar .toolbar-group .tool-button {
+    padding: 0 6px;
+  }
+
   .topbar {
     gap: 5px;
   }

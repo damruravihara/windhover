@@ -6,6 +6,7 @@ import { SignInScreen } from "./components/SignInScreen";
 import { Titlebar } from "./components/Titlebar";
 import { Toasts } from "./components/Toasts";
 import { useMailboxSync } from "./lib/useMailboxSync";
+import { viewTitle } from "./lib/folders";
 import { api, errorMessage, hasBackend } from "./lib/api";
 import { LiquidGlassContext } from "./lib/liquidGlass";
 import { formatContactList } from "./lib/contacts";
@@ -52,6 +53,9 @@ import type {
 // their code and icons do not sit in front of the first paint.
 const ComposeSheet = lazy(() =>
   import("./components/ComposeSheet").then((module) => ({ default: module.ComposeSheet })),
+);
+const MoveDialog = lazy(() =>
+  import("./components/MoveDialog").then((module) => ({ default: module.MoveDialog })),
 );
 const CommandPalette = lazy(() =>
   import("./components/CommandPalette").then((module) => ({ default: module.CommandPalette })),
@@ -236,6 +240,7 @@ export default function App() {
   );
   const [compose, setCompose] = useState<ComposeState | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [moveId, setMoveId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("accounts");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -273,6 +278,7 @@ export default function App() {
   };
 
   const selectMessage = (id: string | null) => {
+    setMoveId(null);
     const changed = selectedIdRef.current !== id;
     selectedIdRef.current = id;
     setSelectedId(id);
@@ -678,7 +684,8 @@ export default function App() {
     }
   };
 
-  const handleMove = async (id: string, destination: "archive" | "trash") => {
+  const handleMove = async (id: string, destination: string) => {
+    setMoveId(null);
     const current =
       messages.find((message) => message.id === id) ??
       (detail?.id === id ? detail : null);
@@ -702,10 +709,9 @@ export default function App() {
       const saved = await api.setMessageState({ id, folder: destination });
       if (staysVisible) applySummary(saved);
       void refreshCounts(activeAccountId);
-      pushToast(
-        "success",
-        destination === "archive" ? "Message archived." : "Message moved to Trash.",
-      );
+      const name = folders.find((folder) => folder.id === destination)?.name ?? viewTitle(destination);
+      const result = destination === "archive" ? "Message archived." : `Message moved to ${name}.`;
+      pushToast("success", status.offline ? `${result} Will sync on reconnect.` : result);
     } catch (error) {
       pushToast("error", errorMessage(error));
       pendingSelectRef.current = id;
@@ -1040,7 +1046,7 @@ export default function App() {
   // Keyboard shortcuts are re-bound each render so they always see fresh state.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (accounts.length === 0) return;
+      if (accounts.length === 0 || moveId) return;
       const target = event.target as HTMLElement | null;
       const editable =
         !!target &&
@@ -1114,6 +1120,9 @@ export default function App() {
       } else if (key === "r" && detail) {
         event.preventDefault();
         void (detail.folder === "drafts" ? openDraft() : openReply("reply"));
+      } else if (key === "m" && detail && detail.folder !== "drafts") {
+        event.preventDefault();
+        setMoveId(detail.id);
       } else if (key === "e" && detail) {
         event.preventDefault();
         void handleMove(detail.id, "archive");
@@ -1238,6 +1247,7 @@ export default function App() {
               onToggleStar={(id) => void handleToggleStar(id)}
               onToggleRead={(id) => void handleToggleRead(id)}
               onMove={(id, folder) => void handleMove(id, folder)}
+              onChooseFolder={setMoveId}
               onMailto={(email) => void openComposeNew(email)}
               onCompose={() => openComposeNew()}
               onToast={(message, kind = "info") => pushToast(kind, message)}
@@ -1246,6 +1256,14 @@ export default function App() {
         </div>
 
         <Suspense fallback={null}>
+          {detail && moveId === detail.id && (
+            <MoveDialog
+              current={detail.folder}
+              folders={folders}
+              onClose={() => setMoveId(null)}
+              onMove={(folder) => void handleMove(detail.id, folder)}
+            />
+          )}
           {compose && (
             <ComposeSheet
               compose={compose}

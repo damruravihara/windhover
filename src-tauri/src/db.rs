@@ -516,10 +516,22 @@ impl Database {
     pub fn set_message_state(&self, request: &SetStateRequest) -> AppResult<MessageSummary> {
         let folder = request.folder.as_deref();
         if let Some(folder) = folder {
-            if !VALID_FOLDERS.contains(&folder) {
-                return Err(AppError::Validation(format!(
-                    "Unknown destination folder: {folder}"
-                )));
+            let allowed = if let Some(name) = folder.strip_prefix("folder:") {
+                self.conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM mailboxes b JOIN messages m
+                     ON m.account_id = b.account_id
+                     WHERE m.id = ?1 AND b.name = ?2 AND b.role = 'custom')",
+                    params![request.id, name],
+                    |row| row.get::<_, bool>(0),
+                )?
+            } else {
+                VALID_FOLDERS.contains(&folder) && folder != "drafts"
+            };
+            if !allowed {
+                return Err(AppError::Validation(
+                    "That folder is unavailable. Sync your mailbox and choose another folder."
+                        .into(),
+                ));
             }
         }
 
@@ -615,14 +627,28 @@ impl Database {
 
     /// Record the folders the server has, and drop cached mail of folders that
     /// are gone.
-    pub fn save_folders(&mut self, account_id: &str, folders: &[Folder]) -> AppResult<()> {
+    pub fn save_folders(&mut self, account_id: &str, folders: &[Folder]) -> AppResult<bool> {
         let tx = self.conn.transaction()?;
-        let stored: Vec<String> = tx
-            .prepare("SELECT name FROM mailboxes WHERE account_id = ?1")?
-            .query_map([account_id], |row| row.get(0))?
+        let stored: Vec<(String, String)> = tx
+            .prepare("SELECT name, role FROM mailboxes WHERE account_id = ?1")?
+            .query_map([account_id], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        for name in stored {
-            if !folders.iter().any(|folder| folder.name == name) {
+        let mut changed = folders.len() != stored.len();
+        for (name, role) in stored {
+            let current = folders.iter().find(|folder| folder.name == name);
+            if current.map(|folder| folder.role) != Some(role.as_str()) {
+                changed = true;
+                // A pending offline move must not strand mail in a vanished folder.
+                // Locally sent messages have no server folder until linked.
+                if role == "custom" {
+                    tx.execute(
+                        "UPDATE messages SET folder = COALESCE(server_folder, 'sent')
+                         WHERE account_id = ?1 AND folder = ?2 AND server_folder IS NOT folder",
+                        params![account_id, format!("folder:{name}")],
+                    )?;
+                }
+            }
+            if current.is_none() {
                 drafts::keep_unsent(&tx, account_id, &name)?;
                 tx.execute(
                     "DELETE FROM messages WHERE account_id = ?1 AND remote_mailbox = ?2",
@@ -642,7 +668,7 @@ impl Database {
             )?;
         }
         tx.commit()?;
-        Ok(())
+        Ok(changed)
     }
 
     /// Note the folder's UIDVALIDITY, forgetting its cached mail if the server
@@ -1468,6 +1494,39 @@ mod tests {
         let inbox = db.list_messages(&request(&account, "inbox", None)).unwrap();
         assert_eq!(inbox.len(), 2);
         assert!(change(2, None, None, Some("not-a-folder")).is_err());
+    }
+
+    #[test]
+    fn custom_moves_are_account_scoped_and_recover_if_the_target_disappears() {
+        let (mut db, account) = fixture();
+        let mut other = account_input();
+        other.email = "other@example.test".into();
+        let other = db.add_account(&other).unwrap().id;
+        let folders = [folder("INBOX", "inbox"), folder("Work/Team A", "custom")];
+        db.save_folders(&other, &folders).unwrap();
+        let id = message_id(&db, 2);
+        let change = |target: &str| SetStateRequest {
+            id: id.clone(),
+            read: None,
+            starred: None,
+            folder: Some(target.into()),
+        };
+        let target = "folder:Work/Team A";
+        for invalid in [target, "folder:INBOX", "starred", "drafts", "label:work"] {
+            assert!(db.set_message_state(&change(invalid)).is_err());
+        }
+        assert!(db.save_folders(&account, &folders).unwrap());
+        assert!(!db.save_folders(&account, &folders).unwrap());
+        db.set_message_state(&change(target)).unwrap();
+        assert_eq!(db.custom_folders(&account).unwrap()[0].unread, 1);
+        assert_eq!(db.pending(&account).unwrap()[0].folder, target);
+        assert!(db.pending(&other).unwrap().is_empty());
+        db.set_message_state(&change("inbox")).unwrap();
+        assert!(db.pending(&account).unwrap().is_empty());
+        db.set_message_state(&change(target)).unwrap();
+        assert!(db.save_folders(&account, &folders[..1]).unwrap());
+        assert_eq!(db.get_summary(&id).unwrap().folder, "inbox");
+        assert!(db.pending(&account).unwrap().is_empty());
     }
 
     #[test]

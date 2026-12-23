@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright-core";
 
@@ -19,12 +19,15 @@ if (!existsSync(exe)) {
 const port = Number(process.env.WINDHOVER_CDP_PORT ?? 9223);
 const sleep = (milliseconds) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
-mkdirSync("docs/screenshots", { recursive: true });
+const benchmark = process.argv.includes("--bench");
+if (!benchmark) mkdirSync("docs/screenshots", { recursive: true });
 
 // The agent shell may not be allowed to create AppData folders for a newly
 // built executable. Windhover supports WINDHOVER_DATA_DIR for a portable/test data
 // root, so the smoke test can isolate its state inside the workspace.
-const smokeDataDir = path.resolve(".windhover-smoke");
+const smokeDataDir = benchmark
+  ? mkdtempSync(path.resolve("src-tauri/target/bench-"))
+  : path.resolve(".windhover-smoke");
 function removeSmokeData() {
   if (!existsSync(smokeDataDir)) return;
   try {
@@ -41,7 +44,7 @@ function removeSmokeData() {
     console.warn(`Smoke data cleanup deferred: ${error.code ?? error.message}`);
   }
 }
-removeSmokeData();
+if (!benchmark) removeSmokeData();
 
 // The entry Windows uses for notifications belongs to the installed app.
 const notificationEntry = () =>
@@ -131,7 +134,7 @@ try {
   assert.equal(shell.hasTauriRuntime, true, "The real Tauri runtime must be present.");
   assert.equal(shell.title, "Windhover Mail");
   assert.deepEqual(shell.accounts, []);
-  await page.screenshot({ path: "docs/screenshots/12-desktop-webview2.png" });
+  if (!benchmark) await page.screenshot({ path: "docs/screenshots/12-desktop-webview2.png" });
   console.log("PASS  a new install holds no accounts and shows the sign-in screen.");
 
   if (entryBefore) {
@@ -194,10 +197,10 @@ try {
   await page.locator('.provider-option[data-provider="imap"]').click();
   await page.getByLabel("Account name").fill("Smoke");
   await page.getByLabel("Your name").fill("Smoke Test");
-  await page.getByLabel("Email address").fill("smoke@example.invalid");
+  await page.getByLabel("Email address").fill("smoke@example.test");
   await page.getByLabel("App password", { exact: true }).fill("not-a-password");
-  await page.getByLabel("IMAP server").fill("imap.example.invalid");
-  await page.getByLabel("SMTP server").fill("smtp.example.invalid");
+  await page.getByLabel("IMAP server").fill("imap.example.test");
+  await page.getByLabel("SMTP server").fill("smtp.example.test");
   await page.getByRole("button", { name: "Test & add account" }).click();
   await page.getByRole("alert").getByText("Could not connect").waitFor({ timeout: 30_000 });
   assert.deepEqual(
@@ -221,6 +224,11 @@ try {
   assert.deepEqual(clipboard, { available: true, permission: "granted" });
   assert.equal(await page.getByLabel("Application (client) ID").count(), 0);
   console.log("PASS  Microsoft sign-in is ready without entering a client ID.");
+
+  if (benchmark) {
+    const { benchDesktop } = await import("./bench-desktop.mjs");
+    await benchDesktop(page, child.pid, smokeDataDir);
+  }
 
   // Closing through the real titlebar control should shut the host process down.
   await page.getByRole("button", { name: "Close window" }).click();

@@ -74,6 +74,10 @@ await page.waitForFunction(() => document.querySelector(".list-count")?.textCont
 assert.match(await page.locator(".list-count").textContent(), /5 unread · 18 messages/);
 assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
 assert.equal(await page.evaluate(() => document.fonts.check('16px "Newsreader Variable"')), true);
+const backgrounds = await page.locator(".app").evaluate((app) =>
+  ["::before", "::after"].map((pseudo) => getComputedStyle(app, pseudo).animationName),
+);
+assert.deepEqual(backgrounds, ["none", "none"], "idle glass backgrounds stay still");
 await shot("01-inbox-light");
 pass("inbox loads, selects the newest message, and marks it read");
 

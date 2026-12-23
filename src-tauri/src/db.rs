@@ -300,34 +300,34 @@ impl Database {
     }
 
     fn insert_message(conn: &Connection, message: &NewMessage<'_>) -> AppResult<()> {
-        conn.execute(
+        conn.prepare_cached(
             "INSERT INTO messages
                 (id, account_id, folder, from_name, from_email, to_json, cc_json, bcc_json,
                  subject, snippet, body_html, body_text, timestamp, is_read, is_starred,
                  accent, remote_uid, attachments_json)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                      ?16, ?17, ?18)",
-            params![
-                message.id,
-                message.account_id,
-                message.folder,
-                message.from_name,
-                message.from_email,
-                serde_json::to_string(message.to)?,
-                serde_json::to_string(message.cc)?,
-                serde_json::to_string(message.bcc)?,
-                message.subject,
-                message.snippet,
-                message.body_html,
-                message.body_text,
-                message.timestamp,
-                message.is_read as i64,
-                message.is_starred as i64,
-                message.accent as i64,
-                message.remote_uid,
-                serde_json::to_string(message.attachments)?,
-            ],
-        )?;
+        )?
+        .execute(params![
+            message.id,
+            message.account_id,
+            message.folder,
+            message.from_name,
+            message.from_email,
+            serde_json::to_string(message.to)?,
+            serde_json::to_string(message.cc)?,
+            serde_json::to_string(message.bcc)?,
+            message.subject,
+            message.snippet,
+            message.body_html,
+            message.body_text,
+            message.timestamp,
+            message.is_read as i64,
+            message.is_starred as i64,
+            message.accent as i64,
+            message.remote_uid,
+            serde_json::to_string(message.attachments)?,
+        ])?;
 
         let rowid = conn.last_insert_rowid();
         for label in message.labels {
@@ -767,27 +767,36 @@ impl Database {
         let mut added = Vec::new();
 
         for message in incoming {
-            let existing: Option<String> = tx
-                .query_row(
+            // Keep the Message-ID lookup separate so SQLite can use its index
+            // instead of scanning the account for every incoming message.
+            let mut existing: Option<String> = tx
+                .prepare_cached(
                     "SELECT id FROM messages
-                     WHERE account_id = ?1 AND remote_uid IS NULL
+                     WHERE account_id = ?1 AND message_id = ?3 AND remote_uid IS NULL
                        AND (remote_mailbox IS NULL OR remote_mailbox = ?2)
-                       AND (message_id = ?3
-                            -- Some providers rewrite the Message-ID of sent mail.
-                            OR (?4 = 'sent' AND server_folder IS NULL AND id LIKE 'local-%'
-                                AND subject = ?5 AND ABS(timestamp - ?6) < 600000))
                      LIMIT 1",
-                    params![
-                        account_id,
-                        mailbox,
-                        message.message_id,
-                        message.folder,
-                        message.subject,
-                        message.timestamp,
-                    ],
-                    |row| row.get(0),
-                )
+                )?
+                .query_row(params![account_id, mailbox, message.message_id], |row| {
+                    row.get(0)
+                })
                 .optional()?;
+
+            // Some providers rewrite the Message-ID of newly sent mail.
+            if existing.is_none() && message.folder == "sent" {
+                existing = tx
+                    .prepare_cached(
+                        "SELECT id FROM messages
+                         WHERE account_id = ?1 AND remote_mailbox IS NULL AND remote_uid IS NULL
+                           AND server_folder IS NULL AND id LIKE 'local-%'
+                           AND subject = ?2 AND ABS(timestamp - ?3) < 600000
+                         LIMIT 1",
+                    )?
+                    .query_row(
+                        params![account_id, message.subject, message.timestamp],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+            }
 
             if let Some(id) = existing {
                 // Local values are kept; differences from the server get pushed.
@@ -834,20 +843,20 @@ impl Database {
                 remote_uid: Some(message.remote_uid as i64),
             };
             Self::insert_message(&tx, &new_message)?;
-            tx.execute(
+            tx.prepare_cached(
                 "UPDATE messages SET remote_mailbox = ?2, message_id = ?3, server_folder = folder,
                         server_read = is_read, server_starred = is_starred,
                         in_reply_to = ?4, refs = ?5, reply_to_json = ?6
                  WHERE id = ?1",
-                params![
-                    id,
-                    mailbox,
-                    message.message_id,
-                    message.in_reply_to,
-                    message.references,
-                    serde_json::to_string(&message.reply_to)?,
-                ],
-            )?;
+            )?
+            .execute(params![
+                id,
+                mailbox,
+                message.message_id,
+                message.in_reply_to,
+                message.references,
+                serde_json::to_string(&message.reply_to)?,
+            ])?;
             added.push(NewMail {
                 id,
                 from_name: message.from_name,
@@ -1569,6 +1578,42 @@ mod tests {
         let pending = db.pending(&account).unwrap();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].id, starred_locally);
+    }
+
+    #[test]
+    fn exact_sent_id_wins_over_a_similar_local_message() {
+        let (mut db, id) = fixture();
+        let account = db.get_account(&id).unwrap();
+        let input = SendInput {
+            account_id: id.clone(),
+            to: "Mira <mira@example.test>".into(),
+            cc: String::new(),
+            bcc: String::new(),
+            subject: "Meeting notes".into(),
+            body: "Hello".into(),
+            attachments: Vec::new(),
+            reply_to_id: None,
+            draft_id: None,
+        };
+        let first = db
+            .insert_outgoing(&account, &input, "<first@example.test>", None)
+            .unwrap();
+        let second = db
+            .insert_outgoing(&account, &input, "<second@example.test>", None)
+            .unwrap();
+        let mut copy = incoming(60, &input.subject, true, false);
+        copy.folder = "sent".into();
+        copy.message_id = "<second@example.test>".into();
+        copy.timestamp = second.summary.timestamp;
+        assert!(db
+            .insert_remote(&id, "Sent", vec![copy])
+            .unwrap()
+            .is_empty());
+        assert!(db.location(&first.summary.id).unwrap().is_none());
+        assert_eq!(
+            db.location(&second.summary.id).unwrap().unwrap().uid,
+            Some(60)
+        );
     }
 
     #[test]

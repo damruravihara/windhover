@@ -3719,14 +3719,12 @@ kbd {
   pointer-events: none;
   filter: blur(46px);
   opacity: 0.5;
-  will-change: transform;
 }
 
 :root[data-theme-id="liquid-glass"] .app::before {
   left: -16vw;
   top: -24vw;
   background: radial-gradient(circle at 40% 40%, var(--ambient-a), transparent 64%);
-  animation: glass-float-a 26s var(--ease-soft) infinite alternate;
 }
 
 :root[data-theme-id="liquid-glass"] .app::after {
@@ -3735,26 +3733,7 @@ kbd {
   width: 52vw;
   height: 52vw;
   background: radial-gradient(circle at 45% 45%, var(--ambient-c), transparent 64%);
-  animation: glass-float-b 34s var(--ease-soft) infinite alternate;
   opacity: 0.4;
-}
-
-@keyframes glass-float-a {
-  from {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    transform: translate3d(7vw, 5vw, 0) scale(1.14);
-  }
-}
-
-@keyframes glass-float-b {
-  from {
-    transform: translate3d(0, 0, 0) scale(1.05);
-  }
-  to {
-    transform: translate3d(-6vw, -4vw, 0) scale(0.94);
-  }
 }
 
 :root[data-theme-id="liquid-glass"] .workspace {

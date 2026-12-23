@@ -183,7 +183,12 @@ try {
     for (const [name, args] of Object.entries(calls)) {
       results[name] = await window.__TAURI_INTERNALS__.invoke(name, args).then(
         () => "ok",
-        (error) => (typeof error === "string" ? error : (error.message ?? JSON.stringify(error))),
+        (error) => {
+          if (name === "sync_account" && error?.needsSignIn !== false) {
+            throw new Error("Missing accounts must not report a rejected sign-in.");
+          }
+          return typeof error === "string" ? error : (error.message ?? JSON.stringify(error));
+        },
       );
     }
     return results;

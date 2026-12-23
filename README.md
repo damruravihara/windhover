@@ -77,7 +77,8 @@ The built-in registration is for official builds. If you distribute your own ver
 ## Limits
 
 - Sync starts with recent mail. In a folder's **All** tab, scroll to the bottom and choose **Load older mail** to download another batch. Downloaded mail stays available for offline reading and search.
-- New mail is checked every two minutes while the app is open, and not while it is closed.
+- Windhover checks for mail while open, including when minimized. You can read downloaded mail offline. When the connection returns, Windhover checks all folders and tries to upload pending changes.
+- The sidebar shows the next retry after a sync problem. Choose **Sync mail now** to try sooner. If you see **Check sign-in**, check your account settings and try syncing manually. Windhover never automatically resends an outgoing email.
 - Messages can be moved to Archive and Trash, but not yet to other folders.
 - You write in plain text. Formatted drafts from other apps lose their formatting when edited here.
 - Pictures embedded in a message are not shown in place.

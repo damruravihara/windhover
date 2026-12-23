@@ -63,7 +63,9 @@ History downloads use the same parsing, draft exclusion and indexing as normal s
 
 **Removing.** Windhover only ever expunges specific UIDs. A plain `EXPUNGE` would also delete messages that another app had marked.
 
-**Schedule.** `App.tsx` checks the Inbox of every account every two minutes and all folders every fifteen, and when the window comes back to the front. This continues while the window is minimized.
+**Schedule.** `useMailboxSync.ts` tracks each account independently. It checks the Inbox every two minutes and all folders every fifteen while open, including when minimized. Returning to the window can trigger an earlier check. An offline start uses cached mail. Reconnecting triggers a full check, queued once if the previous request is still running.
+
+**Recovery.** Failed checks and pending uploads retry with increasing delays, starting at thirty seconds and capped at five minutes. A failed full check retries all folders. Only a successful check with no push error advances the displayed sync time. Rejected sign-ins and missing credentials pause automatic checks for that mailbox until a manual attempt or restart. These retries cover IMAP sync only. Sending an outgoing message remains a separate action.
 
 ## Drafts
 

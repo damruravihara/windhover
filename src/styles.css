@@ -689,6 +689,10 @@ kbd {
   color: var(--sidebar-ok);
 }
 
+.status-icon[data-warning="true"] {
+  color: var(--sidebar-ink);
+}
+
 .status-copy {
   display: flex;
   flex-direction: column;

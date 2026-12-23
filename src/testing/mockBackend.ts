@@ -78,6 +78,8 @@ interface TestHooks {
   opened: string[];
   notified: { accountId: string; messages: NewMail[] }[];
   syncs: { accountId: string; inboxOnly: boolean }[];
+  syncProblems: Record<string, "connection" | "signin" | "pending" | "interrupted">;
+  holdSync?: Promise<void>;
   incoming: { subject: string; fromName: string }[];
   failFiles: boolean;
   failDrafts: boolean;
@@ -90,6 +92,7 @@ const hooks: TestHooks = {
   opened: [],
   notified: [],
   syncs: [],
+  syncProblems: {},
   incoming: [],
   failFiles: false,
   failDrafts: false,
@@ -523,6 +526,11 @@ export async function onOpenMessage(
 
 export async function syncAccount(accountId: string, inboxOnly = false): Promise<SyncReport> {
   hooks.syncs.push({ accountId, inboxOnly });
+  const problem = hooks.syncProblems[accountId];
+  if (hooks.holdSync) await hooks.holdSync;
+  if (problem === "connection" || problem === "signin") {
+    throw { message: "Mailbox unavailable.", needsSignIn: problem === "signin" };
+  }
   const current = loadState();
   const newInbox: NewMail[] = hooks.incoming.splice(0).map(({ subject, fromName }) => {
     const id = `new-${crypto.randomUUID()}`;
@@ -543,12 +551,13 @@ export async function syncAccount(accountId: string, inboxOnly = false): Promise
     return { id, fromName, subject };
   });
   persist();
+  if (problem === "interrupted") throw new Error("Download interrupted.");
   return {
     fetched: newInbox.length,
     newMessages: newInbox.length,
     changed: newInbox.length > 0,
     newInbox,
-    pushError: null,
+    pushError: problem === "pending" ? "Could not upload changes." : null,
     syncedAt: Date.now(),
   };
 }

@@ -116,6 +116,7 @@ pub fn run() {
             commands::cancel_sign_in,
             commands::remove_account,
             commands::sync_account,
+            commands::load_older,
             commands::send_message,
             commands::save_draft,
             commands::load_draft,

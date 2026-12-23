@@ -55,7 +55,9 @@ Search text is reduced to letters, digits and underscores in lower case before i
 
 **Folders.** The server's special-use attributes say which folder is Sent, Drafts, Junk, Trash or Archive, with common names as a fallback. Gmail's All Mail counts as the archive and keeps only messages found in no other folder.
 
-**Downloading.** Only messages not yet stored are fetched, from the newest 200 in each folder. Fetching never marks a message as read. If a folder's UIDVALIDITY changes, its cached copy is dropped.
+**Downloading.** Scheduled sync checks the newest messages in each folder. The list pages through cached summaries as you scroll. **Load older mail** takes the account lock and downloads one batch of missing messages from the selected folder. It uses an exclusive UID boundary so a new arrival cannot shift the next page. The boundary advances even over duplicate messages in Gmail's All Mail. Leaving the view resets the boundary. Already downloaded UIDs are skipped, so no history cursor needs to be stored in the database.
+
+History downloads use the same parsing, draft exclusion and indexing as normal sync. They do not send notifications or mark mail as read. If a folder's UIDVALIDITY changes, its cached copy is dropped and the old UID boundary is ignored.
 
 **Removing.** Windhover only ever expunges specific UIDs. A plain `EXPUNGE` would also delete messages that another app had marked.
 

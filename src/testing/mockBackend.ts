@@ -72,6 +72,8 @@ interface RuntimeMessage {
 
 /** What the tests can look at and steer. */
 interface TestHooks {
+  older: string[][];
+  failHistory: boolean;
   sent: SendInput[];
   opened: string[];
   notified: { accountId: string; messages: NewMail[] }[];
@@ -82,6 +84,8 @@ interface TestHooks {
   openMessage: (accountId: string, id: string) => void;
 }
 const hooks: TestHooks = {
+  older: [],
+  failHistory: false,
   sent: [],
   opened: [],
   notified: [],
@@ -264,6 +268,26 @@ export async function listMessages(request: ListRequest): Promise<MessageSummary
     .sort((a, b) => b.timestamp - a.timestamp)
     .slice(offset, offset + limit)
     .map(toSummary);
+}
+
+export async function loadOlder(accountId: string, view: string, before?: number): Promise<number | null> {
+  if (hooks.failHistory) throw new Error("Could not download older mail. Try again.");
+  const current = loadState();
+  let timestamp = Math.min(...current.messages.map((message) => message.timestamp));
+  for (const subject of hooks.older.shift() ?? []) {
+    current.messages.push({
+      ...current.messages[0],
+      id: crypto.randomUUID(),
+      accountId,
+      folder: view,
+      subject,
+      timestamp: --timestamp,
+      isRead: false,
+      isStarred: false,
+    });
+  }
+  persist();
+  return hooks.older.length ? (before ?? 1000) - 1 : null;
 }
 
 function normalizeSearch(text: string): string {

@@ -668,11 +668,10 @@ async fn remove_old_drafts<T: Stream>(
     Ok(())
 }
 
-/// Download one whole message without marking it read.
-pub async fn fetch_message<T: Stream>(
-    session: &mut Session<T>,
-    location: &Location,
-) -> AppResult<Vec<u8>> {
+mod images;
+pub use images::fetch_inline_images;
+
+async fn message_uid<T: Stream>(session: &mut Session<T>, location: &Location) -> AppResult<u32> {
     let opened = timed(
         "Could not open the folder",
         session.examine(&location.mailbox),
@@ -685,35 +684,40 @@ pub async fn fetch_message<T: Stream>(
         Some(uid) => Some(uid),
         None => find_uid(session, &location.message_id).await?,
     };
+    uid.ok_or_else(missing_message)
+}
+
+fn missing_message() -> AppError {
+    AppError::Mail(
+        "This message is no longer in that folder on the server. Sync, then try again.".into(),
+    )
+}
+
+async fn fetch_parts<T: Stream>(
+    session: &mut Session<T>,
+    uid: u32,
+    query: &str,
+) -> AppResult<Vec<async_imap::types::Fetch>> {
     let context = "The download was interrupted";
-    let raw = match uid {
-        Some(uid) => tokio::time::timeout(TRANSFER_TIMEOUT, async {
-            let fetches = session
-                .uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")
-                .await
-                .map_err(|e| imap_error(context, e))?;
-            let fetches = drain(context, fetches).await?;
-            Ok::<_, AppError>(
-                fetches
-                    .iter()
-                    .find(|fetch| fetch.uid == Some(uid))
-                    .and_then(|fetch| fetch.body().map(<[u8]>::to_vec)),
-            )
-        })
-        .await
-        .map_err(|_| AppError::Mail(format!("{context}: it took too long.")))??,
-        None => None,
-    };
-    let raw = raw.ok_or_else(|| {
-        AppError::Mail(
-            "This message is no longer in that folder on the server. Sync, then try again.".into(),
-        )
-    })?;
+    tokio::time::timeout(TRANSFER_TIMEOUT, async {
+        let fetches = session
+            .uid_fetch(uid.to_string(), query)
+            .await
+            .map_err(|e| imap_error(context, e))?;
+        let mut replies = drain(context, fetches).await?;
+        replies.retain(|fetch| fetch.uid == Some(uid));
+        Ok(replies)
+    })
+    .await
+    .map_err(|_| AppError::Mail(format!("{context}: it took too long.")))?
+}
+
+fn verify_message(location: &Location, header: &[u8]) -> AppResult<()> {
     // Never hand over the files of some other message.
     // Check the header without decoding all attachments before the caller needs them.
     use mailparse::MailHeaderMap;
     if location.message_id.starts_with('<')
-        && mailparse::parse_headers(&raw)
+        && mailparse::parse_headers(header)
             .ok()
             .and_then(|(headers, _)| headers.get_first_value("Message-ID"))
             .unwrap_or_default()
@@ -724,7 +728,30 @@ pub async fn fetch_message<T: Stream>(
             "The server returned a different message. Sync, then try again.".into(),
         ));
     }
-    Ok(raw)
+    Ok(())
+}
+
+async fn whole_message<T: Stream>(
+    session: &mut Session<T>,
+    location: &Location,
+    uid: u32,
+) -> AppResult<Vec<u8>> {
+    let replies = fetch_parts(session, uid, "(UID BODY.PEEK[])").await?;
+    let raw = replies
+        .iter()
+        .find_map(|fetch| fetch.body())
+        .ok_or_else(missing_message)?;
+    verify_message(location, raw)?;
+    Ok(raw.to_vec())
+}
+
+/// Download one whole message without marking it read.
+pub async fn fetch_message<T: Stream>(
+    session: &mut Session<T>,
+    location: &Location,
+) -> AppResult<Vec<u8>> {
+    let uid = message_uid(session, location).await?;
+    whole_message(session, location, uid).await
 }
 
 /// Send local read, star and folder changes and drafts to the server. A change

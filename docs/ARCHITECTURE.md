@@ -97,7 +97,9 @@ The window itself may only be moved, minimized, maximized and closed. No Tauri p
 
 ### Embedded images
 
-The reader removes `cid:` image sources during sanitization. **Load embedded images** downloads the original message over IMAP using the same location and Message-ID checks as attachments. This works for mail indexed before the feature shipped. It requires a connection and downloads the whole message, including unrelated attachments.
+The reader removes `cid:` image sources during sanitization. **Load embedded images** opens the mailbox read-only and checks the UID and Message-ID as it does for attachments. It requests the header and IMAP `BODYSTRUCTURE`, then batches the matching MIME headers and bodies in one `BODY.PEEK` request. Only numeric paths derived from the MIME tree enter the command. The reader checks each returned Content-ID against the expected part before decoding it.
+
+The server may omit the structure or a requested section. In that case Windhover fetches the whole message on the same connection and verifies its identity again. A different Message-ID stops the download. An available structure with no eligible images returns an empty result. The original sync and attachment downloads still fetch complete messages.
 
 Rust resolves up to 32 requested Content-IDs and returns at most 5 MiB of decoded PNG, JPEG, GIF or WebP content as data URLs. Duplicate IDs and unsupported signatures are skipped. The reader also caps repeated data URLs in the generated HTML. Images live in the open reader and are discarded on navigation. Loading them leaves the remote-image policy unchanged.
 

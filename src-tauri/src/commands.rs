@@ -595,13 +595,19 @@ async fn message_files(state: &AppState, id: &str) -> AppResult<MailFiles> {
     if let Some((_, files)) = last.as_ref().filter(|(cached, _)| cached == id) {
         return Ok(files.clone());
     }
-    let raw = download_message(state, id).await?;
+    let (mut session, location) = message_session(state, id).await?;
+    let raw = sync::fetch_message(&mut session, &location).await;
+    logout(session).await;
+    let raw = raw?;
     let files: MailFiles = Arc::new(mail::extract_files(&raw)?.1);
     *last = Some((id.to_string(), files.clone()));
     Ok(files)
 }
 
-async fn download_message(state: &AppState, id: &str) -> AppResult<Vec<u8>> {
+async fn message_session(
+    state: &AppState,
+    id: &str,
+) -> AppResult<(mail::ImapSession, crate::db::Location)> {
     let account_id = lock_db(state)?.get_message(id)?.summary.account_id;
     let mut location = lock_db(state)?.location(id)?;
     for seconds in [0, 3, 6] {
@@ -618,10 +624,7 @@ async fn download_message(state: &AppState, id: &str) -> AppResult<Vec<u8>> {
         )
     })?;
     let account = { lock_db(state)?.get_account(&account_id)? };
-    let mut session = connect(state, &account).await?;
-    let raw = sync::fetch_message(&mut session, &location).await;
-    logout(session).await;
-    raw
+    Ok((connect(state, &account).await?, location))
 }
 
 #[tauri::command]
@@ -630,8 +633,10 @@ pub async fn load_inline_images(
     id: String,
     ids: Vec<String>,
 ) -> AppResult<mail::InlineImages> {
-    let raw = download_message(state.inner(), &id).await?;
-    mail::inline_images(&raw, &ids)
+    let (mut session, location) = message_session(state.inner(), &id).await?;
+    let images = sync::fetch_inline_images(&mut session, &location, &ids).await;
+    logout(session).await;
+    images
 }
 
 /// Which of the message's files is the one listed at `index`. A server may label

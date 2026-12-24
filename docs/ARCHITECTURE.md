@@ -77,6 +77,12 @@ The composer saves 0.8 seconds after typing pauses. Nothing is uploaded until it
 
 Port 465 uses TLS from the start, and every other port requires STARTTLS. Replies carry `In-Reply-To` and `References`. Gmail and Microsoft file sent mail themselves; for other servers Windhover adds the copy to Sent. A few seconds after sending, only the Sent folder is read, to link the message to the copy there. Microsoft gives sent mail a new Message-ID, so subject and time are used when the ID does not match. Opening a file of a message that is not linked yet does the same. If sending fails, the composer stays open with its text.
 
+## Conversations
+
+Message summaries carry a limited set of identifiers from the stored `Message-ID`, `In-Reply-To` and `References` headers. Long chains retain the root and recent links. Synthetic IDs are excluded. The interface links messages that share an identifier within the same account, including indirect replies and siblings with a missing parent. The subject never determines membership.
+
+Grouping runs on the loaded summaries in the current view, so expanding a conversation requires no body fetch or mailbox scan. The newest message determines position and date grouping. Keyboard navigation follows visible rows. Read, star and move operations still target individual messages. Search results and drafts stay flat. The grouping preference is stored in the WebView2 profile.
+
 ## Showing a message
 
 Mail is untrusted input, so it passes several layers:

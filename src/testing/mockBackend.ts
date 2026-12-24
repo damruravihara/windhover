@@ -50,6 +50,7 @@ const fixture = fixtureJson as unknown as Fixture;
 
 interface RuntimeMessage {
   id: string;
+  threadIds?: string[];
   accountId: string;
   folder: string;
   fromName: string;
@@ -213,6 +214,7 @@ function toSummary(message: RuntimeMessage): MessageSummary {
   } = message;
   return {
     ...summary,
+    threadIds: message.threadIds ?? [`<${message.id}@mail.test>`],
     hasAttachments: attachments.length > 0,
   };
 }
@@ -407,8 +409,11 @@ export async function sendMessage(request: SendInput): Promise<MessageDetail> {
   }
   const now = Date.now();
   const id = `local-${crypto.randomUUID?.() ?? now}`;
+  const parent = current.messages.find((entry) =>
+    entry.accountId === account.id && entry.id === request.replyToId);
   const message: RuntimeMessage = {
     id,
+    threadIds: [...(parent ? toSummary(parent).threadIds : []), `<${id}@mail.test>`],
     accountId: account.id,
     folder: "sent",
     fromName: account.ownerName,

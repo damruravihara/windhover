@@ -76,6 +76,12 @@ The built-in registration is for official builds. If you distribute your own ver
 | `Ctrl` `Enter` | Send |
 | `Esc` | Close |
 
+## Conversations
+
+Replies are grouped by default within the messages loaded for the current folder or filter. Select the number below a sender's avatar to expand or collapse the conversation. Opening the group leaves unread messages unread. Select a reply to read it, or use **J** and **K** to move through visible rows.
+
+Use **Group by conversation** beside the folder title to switch back to individual messages. Windhover remembers your choice. Search results and drafts always stay separate. Loading older mail can reveal more replies.
+
 ## Moving mail
 
 Open a message and choose **Move to folder** in the toolbar or press **M**. Type part of a folder name, then choose it with the arrow keys and **Enter**. Press **Esc** to cancel. You can also click a folder.

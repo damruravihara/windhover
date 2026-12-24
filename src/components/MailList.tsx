@@ -1,4 +1,7 @@
 import {
+  CaretDown,
+  CaretRight,
+  Chats,
   CheckCircle,
   Leaf,
   Paperclip,
@@ -15,6 +18,7 @@ import {
   groupLabel,
   summaryLine,
 } from "../lib/format";
+import type { ConversationRow, useConversations } from "../lib/conversations";
 import { labelName, viewTitle } from "../lib/folders";
 import { useLiquidGlass } from "../lib/liquidGlass";
 import { useLiquidTabs } from "../lib/liquidTabs";
@@ -28,9 +32,10 @@ import { GlassLayer } from "./GlassLayer";
 
 type VirtualRow =
   | { kind: "group"; key: string; label: string; count: number }
-  | { kind: "message"; key: string; message: MessageSummary };
+  | { kind: "message"; key: string; item: ConversationRow };
 
 interface MailListProps {
+  conversations: ReturnType<typeof useConversations>;
   messages: MessageSummary[];
   listKey: string;
   account: Account | null;
@@ -60,34 +65,20 @@ const FILTERS: { id: MailFilter; label: string }[] = [
   { id: "starred", label: "Starred" },
 ];
 
-function buildRows(messages: MessageSummary[], searching: boolean): VirtualRow[] {
-  if (searching) {
-    return messages.map((message) => ({
-      kind: "message",
-      key: message.id,
-      message,
-    }));
-  }
-
-  const groups = new Map<string, MessageSummary[]>();
-  for (const message of messages) {
-    const key = groupLabel(message.timestamp);
-    const bucket = groups.get(key);
-    if (bucket) bucket.push(message);
-    else groups.set(key, [message]);
-  }
-
+function buildRows(items: ConversationRow[], searching: boolean): VirtualRow[] {
   const rows: VirtualRow[] = [];
-  for (const [label, groupMessages] of groups) {
-    rows.push({
-      kind: "group",
-      key: `group:${label}`,
-      label,
-      count: groupMessages.length,
-    });
-    for (const message of groupMessages) {
-      rows.push({ kind: "message", key: message.id, message });
+  let section: Extract<VirtualRow, { kind: "group" }> | undefined;
+  for (const item of items) {
+    const latest = item.members?.[0] ?? item.message;
+    if (!searching && !item.nested) {
+      const label = groupLabel(latest.timestamp);
+      if (section?.label !== label) {
+        section = { kind: "group", key: `group:${latest.id}`, label, count: 0 };
+        rows.push(section);
+      }
+      section.count += item.members?.length ?? 1;
     }
+    rows.push({ kind: "message", key: latest.id, item });
   }
   return rows;
 }
@@ -181,6 +172,7 @@ function EmptyState({
 }
 
 export function MailList({
+  conversations,
   messages,
   listKey,
   account,
@@ -209,7 +201,7 @@ export function MailList({
     searching || liquidGlass ? "hidden" : filter,
     '[aria-pressed="true"]',
   );
-  const rows = useMemo(() => buildRows(messages, searching), [messages, searching]);
+  const rows = useMemo(() => buildRows(conversations.rows, searching), [conversations.rows, searching]);
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -224,7 +216,7 @@ export function MailList({
     if (selectedId === lastSelection.current) return;
     lastSelection.current = selectedId;
     const index = rows.findIndex(
-      (row) => row.kind === "message" && row.message.id === selectedId,
+      (row) => row.kind === "message" && row.item.message.id === selectedId,
     );
     if (index >= 0) {
       virtualizer.scrollToIndex(index, { align: "auto" });
@@ -248,6 +240,18 @@ export function MailList({
       <header className="list-header">
         <div className="list-title-row">
           <h2 className="list-title">{searching ? "Search results" : (folderName ?? viewTitle(view))}</h2>
+          {!searching && view !== "drafts" && (
+            <button
+              type="button"
+              className="icon-btn list-header-action conversation-mode"
+              aria-label="Group by conversation"
+              aria-pressed={conversations.enabled}
+              title={conversations.enabled ? "Show individual messages" : "Group by conversation"}
+              onClick={conversations.toggleEnabled}
+            >
+              <Chats size={18} weight={conversations.enabled ? "fill" : "regular"} />
+            </button>
+          )}
           {!searching && (
             <button
               type="button"
@@ -352,9 +356,10 @@ export function MailList({
                     </div>
                   ) : (
                     <MessageRow
-                      message={row.message}
+                      item={row.item}
+                      onToggleGroup={conversations.toggleGroup}
                       account={account}
-                      selected={row.message.id === selectedId}
+                      selected={row.item.message.id === selectedId}
                       onSelect={onSelect}
                       onToggleStar={onToggleStar}
                     />
@@ -381,18 +386,22 @@ export function MailList({
 }
 
 function MessageRow({
-  message,
+  item,
+  onToggleGroup,
   account,
   selected,
   onSelect,
   onToggleStar,
 }: {
-  message: MessageSummary;
+  item: ConversationRow;
+  onToggleGroup: (members: MessageSummary[]) => void;
   account: Account | null;
   selected: boolean;
   onSelect: (id: string) => void;
   onToggleStar: (id: string) => void;
 }) {
+  const { message, members, expanded, nested } = item;
+  const unread = members?.filter((entry) => !entry.isRead).length ?? 0;
   const sender = displaySender(message, account);
   const senderKind =
     message.folder === "drafts"
@@ -408,7 +417,22 @@ function MessageRow({
       }`}
       role="listitem"
       data-message-id={message.id}
+      data-nested={nested}
     >
+      {members && (
+        <button
+          type="button"
+          className="conversation-toggle"
+          aria-expanded={expanded}
+          aria-label={`${expanded ? "Collapse" : "Expand"} conversation, ${members.length} messages, ${unread} unread`}
+          title={`${members.length} messages · ${unread} unread`}
+          data-unread={unread > 0}
+          onClick={() => onToggleGroup(members)}
+        >
+          {expanded ? <CaretDown size={12} /> : <CaretRight size={12} />}
+          {members.length}
+        </button>
+      )}
       <button
         type="button"
         className="mail-open"

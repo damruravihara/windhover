@@ -42,6 +42,60 @@ const pass = (message) => {
   console.log(`PASS ${String(step).padStart(2, "0")}  ${message}`);
 };
 
+const threads = await openApp();
+await threads.goto(baseUrl, { waitUntil: "networkidle" });
+await ready(threads);
+await threads.evaluate(() => {
+  const fixture = JSON.parse(localStorage.getItem("windhover.mock.v1"));
+  const sample = fixture.messages[0];
+  const entry = (id, subject, age, links) => ({
+    ...sample, id, subject, timestamp: Date.now() - age * 60000, isRead: id === "latest",
+    folder: "inbox", snippet: "postcard", threadIds: links.map((link) => `<${link}@mail.test>`),
+  });
+  fixture.messages = [
+    entry("latest", "Final details", 1, ["middle", "latest"]),
+    entry("unrelated", "Final details", 2, ["separate"]),
+    entry("middle", "Re: Travel plans", 3, ["first", "middle"]),
+    entry("first", "Travel plans", 2000, ["first"]),
+  ];
+  localStorage.setItem("windhover.mock.v1", JSON.stringify(fixture));
+});
+await threads.reload({ waitUntil: "networkidle" });
+await ready(threads);
+const rows = threads.locator(".mail-row");
+const toggle = threads.locator(".conversation-toggle");
+const mode = threads.getByRole("button", { name: "Group by conversation" });
+const selectedRow = () => threads.locator(".mail-row.is-selected").getAttribute("data-message-id");
+assert.equal(await rows.count(), 2, "matching subjects alone do not join a thread");
+assert.match(await toggle.getAttribute("aria-label"), /3 messages, 2 unread/);
+await threads.keyboard.press("j");
+assert.equal(await selectedRow(), "unrelated", "navigation skips collapsed replies");
+await threads.keyboard.press("k");
+await toggle.click();
+assert.deepEqual(await rows.evaluateAll((items) => items.map((item) => item.dataset.messageId)),
+  ["latest", "middle", "first", "unrelated"]);
+assert.equal(await rows.locator(".unread-dot").count(), 2, "expanding does not mark replies read");
+await threads.keyboard.press("j");
+await threads.getByRole("heading", { name: "Re: Travel plans", exact: true }).waitFor();
+await toggle.click();
+assert.equal(await selectedRow(), "middle");
+assert.match(await toggle.getAttribute("aria-label"), /3 messages, 1 unread/);
+await toggle.click();
+await threads.locator('[data-message-id="middle"] .star-btn').click();
+assert.equal(await rows.count(), 4, "updating a reply preserves the expanded group");
+await threads.locator("#mail-search").fill("postcard");
+await threads.getByRole("heading", { name: "Search results" }).waitFor();
+assert.equal(await rows.count(), 4, "search keeps every match visible");
+assert.equal(await toggle.count(), 0);
+await threads.keyboard.press("Escape");
+await mode.click();
+await threads.reload({ waitUntil: "networkidle" });
+await ready(threads);
+assert.equal(await mode.getAttribute("aria-pressed"), "false");
+assert.equal(await rows.count(), 4);
+await threads.context().close();
+pass("linked replies expand without reading, navigation follows visible rows and list preference persists");
+
 const filing = await openApp();
 await filing.goto(baseUrl, { waitUntil: "networkidle" });
 await ready(filing);

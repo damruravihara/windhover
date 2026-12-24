@@ -18,7 +18,7 @@ const SUMMARY_COLS: &str = "m.id, m.account_id, m.folder, m.from_name, m.from_em
     m.subject, m.snippet, m.timestamp, m.is_read, m.is_starred, \
     COALESCE((SELECT json_group_array(label) FROM (SELECT label FROM message_labels ml \
     WHERE ml.message_rowid = m.rowid ORDER BY label)), '[]') AS labels_json, \
-    m.attachments_json, m.accent";
+    m.attachments_json, m.accent, COALESCE(m.message_id, ''), m.in_reply_to, m.refs";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -486,16 +486,16 @@ impl Database {
             .conn
             .query_row(&sql, params![id], |row| {
                 let summary = summary_from_row(row)?;
-                let cc_json: String = row.get(14)?;
-                let bcc_json: String = row.get(15)?;
-                let attachments_json: String = row.get(18)?;
-                let reply_to_json: String = row.get(19)?;
+                let cc_json: String = row.get("cc_json")?;
+                let bcc_json: String = row.get("bcc_json")?;
+                let attachments_json: String = row.get("attachments_json")?;
+                let reply_to_json: String = row.get("reply_to_json")?;
                 Ok(MessageDetail {
                     summary,
                     cc: parse_contacts_json(&cc_json),
                     bcc: parse_contacts_json(&bcc_json),
-                    body_html: row.get(16)?,
-                    body_text: row.get(17)?,
+                    body_html: row.get("body_html")?,
+                    body_text: row.get("body_text")?,
                     attachments: parse_attachments_json(&attachments_json),
                     reply_to: parse_contacts_json(&reply_to_json),
                 })
@@ -1101,6 +1101,26 @@ fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
     })
 }
 
+fn thread_ids(own: &str, parent: &str, references: &str) -> Vec<String> {
+    // Keep the root and recent links even for a very long chain. Ignore
+    // synthetic IDs, which can contain arbitrary sender and subject text.
+    let mut ids = message_id_list(references);
+    if ids.len() > 20 {
+        ids.drain(1..ids.len() - 19);
+    }
+    for header in [parent, own] {
+        if header.starts_with("synth:") {
+            continue;
+        }
+        if let Some(id) = message_id_list(header).into_iter().next() {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
 fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
     let to_json: String = row.get(5)?;
     let labels_json: String = row.get(11)?;
@@ -1108,6 +1128,11 @@ fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
     Ok(MessageSummary {
         id: row.get(0)?,
         account_id: row.get(1)?,
+        thread_ids: thread_ids(
+            &row.get::<_, String>(14)?,
+            &row.get::<_, String>(15)?,
+            &row.get::<_, String>(16)?,
+        ),
         folder: row.get(2)?,
         from_name: row.get(3)?,
         from_email: row.get(4)?,
@@ -1330,6 +1355,57 @@ mod tests {
             limit: Some(100),
             offset: None,
         }
+    }
+
+    #[test]
+    fn conversation_headers_keep_root_parent_and_own_id_without_synthetic_text() {
+        let refs = (0..100)
+            .map(|n| format!("<{n}@mail.test>"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let ids = thread_ids("<own@mail.test>", "<parent@mail.test>", &refs);
+        assert_eq!(ids.len(), 22);
+        assert_eq!(ids[0], "<0@mail.test>");
+        assert_eq!(
+            &ids[19..],
+            ["<99@mail.test>", "<parent@mail.test>", "<own@mail.test>"]
+        );
+        assert!(thread_ids("synth:date:<fake@mail.test>", "invalid", "<bad\r\nid>").is_empty());
+    }
+
+    #[test]
+    fn reply_links_survive_listing_search_and_state_changes() {
+        let (mut db, account) = fixture();
+        let mut reply = incoming(40, "Changed title", false, false);
+        reply.in_reply_to = "<1@example.test>".into();
+        reply.references = "<root@example.test> <1@example.test>".into();
+        let added = db.insert_remote(&account, "INBOX", vec![reply]).unwrap();
+        let expected = [
+            "<root@example.test>",
+            "<1@example.test>",
+            "<40@example.test>",
+        ];
+        let id = &added[0].id;
+        assert_eq!(db.get_message(id).unwrap().summary.thread_ids, expected);
+        let page = db.list_messages(&request(&account, "inbox", None)).unwrap();
+        assert_eq!(page[0].thread_ids, expected);
+        let found = db
+            .search_messages(&SearchRequest {
+                account_id: account,
+                query: "Changed".into(),
+                limit: None,
+            })
+            .unwrap();
+        assert_eq!(found[0].thread_ids, expected);
+        let updated = db
+            .set_message_state(&SetStateRequest {
+                id: id.clone(),
+                read: Some(true),
+                starred: None,
+                folder: None,
+            })
+            .unwrap();
+        assert_eq!(updated.thread_ids, expected);
     }
 
     #[test]

@@ -112,6 +112,10 @@ const desktop = {
     return invoke("discard_draft", { accountId, id });
   },
 
+  loadInlineImages(id: string, ids: string[]): Promise<Record<string, string>> {
+    return invoke("load_inline_images", { id, ids });
+  },
+
   loadAttachments(id: string): Promise<OutgoingAttachment[]> {
     return invoke("load_attachments", { id });
   },

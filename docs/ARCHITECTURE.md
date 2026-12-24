@@ -95,6 +95,12 @@ Mail is untrusted input, so it passes several layers:
 
 The window itself may only be moved, minimized, maximized and closed. No Tauri plugin for files, shell or HTTP is installed.
 
+### Embedded images
+
+The reader removes `cid:` image sources during sanitization. **Load embedded images** downloads the original message over IMAP using the same location and Message-ID checks as attachments. This works for mail indexed before the feature shipped. It requires a connection and downloads the whole message, including unrelated attachments.
+
+Rust resolves up to 32 requested Content-IDs and returns at most 5 MiB of decoded PNG, JPEG, GIF or WebP content as data URLs. Duplicate IDs and unsupported signatures are skipped. The reader also caps repeated data URLs in the generated HTML. Images live in the open reader and are discarded on navigation. Loading them leaves the remote-image policy unchanged.
+
 ## Themes
 
 Liquid Glass uses static background gradients. Moving the gradients continuously made WebView2 redraw the glass even when the inbox was idle. Controls still animate during interaction.

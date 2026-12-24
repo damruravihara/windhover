@@ -151,9 +151,11 @@ export function ReadingPane({
   onToast,
 }: ReadingPaneProps) {
   const [allowImages, setAllowImages] = useState(false);
+  const [embedded, setEmbedded] = useState<Map<string, string>>();
+  const [loadingImages, setLoadingImages] = useState(false);
   const sanitized = useMemo(
-    () => sanitizeEmail(detail?.bodyHtml ?? "", allowImages),
-    [detail?.bodyHtml, allowImages],
+    () => sanitizeEmail(detail?.bodyHtml ?? "", allowImages, embedded),
+    [detail?.bodyHtml, allowImages, embedded],
   );
 
   if (loading && !detail) {
@@ -344,6 +346,36 @@ export function ReadingPane({
               <span className="sr-only">Labels: {describeLabels(detail.labels)}</span>
             )}
           </header>
+
+          {sanitized.inlineIds.length > 0 && sanitized.missingInline && (
+            <div className="privacy-banner" aria-live="polite">
+              <ImageIcon size={18} />
+              <span>
+                {embedded
+                  ? "Some embedded images are missing, unsupported or too large."
+                  : "This message includes images stored on your mail server."}
+              </span>
+              {!embedded && (
+                <button
+                  type="button"
+                  disabled={loadingImages}
+                  onClick={async () => {
+                    setLoadingImages(true);
+                    try {
+                      const images = await api.loadInlineImages(detail.id, sanitized.inlineIds);
+                      setEmbedded(new Map(Object.entries(images)));
+                    } catch {
+                      onToast("Could not load embedded images. Check your connection and try again.", "error");
+                    } finally {
+                      setLoadingImages(false);
+                    }
+                  }}
+                >
+                  {loadingImages ? "Loading?" : "Load embedded images"}
+                </button>
+              )}
+            </div>
+          )}
 
           {sanitized.blockedImages > 0 && !allowImages && (
             <div className="privacy-banner">

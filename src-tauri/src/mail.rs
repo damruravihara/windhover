@@ -19,10 +19,75 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
+pub type ImapSession = async_imap::Session<ImapStream>;
 pub type ImapStream = tokio_rustls::client::TlsStream<TcpStream>;
 /// An attachment with its contents.
 pub type MailFile = (Attachment, Vec<u8>);
-pub type ImapSession = async_imap::Session<ImapStream>;
+
+pub type InlineImages = std::collections::HashMap<String, String>;
+const IMAGE_BUDGET: usize = 5 * 1024 * 1024;
+
+fn collect_images(
+    part: &ParsedMail<'_>,
+    ids: &[String],
+    images: &mut InlineImages,
+    remaining: &mut usize,
+) {
+    let mime = part.ctype.mimetype.to_ascii_lowercase();
+    if mime.starts_with("multipart/") {
+        for child in &part.subparts {
+            collect_images(child, ids, images, remaining);
+        }
+        return;
+    }
+    let Some(header) = part.headers.get_first_value("Content-ID") else {
+        return;
+    };
+    let id = header.trim().trim_start_matches('<').trim_end_matches('>');
+    if id.is_empty() || id.len() > 512 || !ids.iter().take(32).any(|wanted| wanted == id) {
+        return;
+    }
+    if let Some(previous) = images.get_mut(id) {
+        previous.clear();
+        return;
+    }
+    // Reserve even unsupported parts so a duplicate ID never selects an arbitrary part.
+    images.insert(id.to_owned(), String::new());
+    if !mime.starts_with("image/") || *remaining == 0 || part.raw_bytes.len() > IMAGE_BUDGET * 2 {
+        return;
+    }
+    let Ok(bytes) = part.get_body_raw() else {
+        return;
+    };
+    if bytes.len() > *remaining {
+        return;
+    }
+    // Never interpolate a sender-controlled MIME type into the data URL.
+    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        "image/gif"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        "image/webp"
+    } else {
+        return;
+    };
+    *remaining -= bytes.len();
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    images.insert(id.to_owned(), format!("data:{mime};base64,{data}"));
+}
+
+pub fn inline_images(raw: &[u8], ids: &[String]) -> AppResult<InlineImages> {
+    let parsed =
+        mailparse::parse_mail(raw).map_err(|e| mail_error("Could not read the message", e))?;
+    let mut images = InlineImages::new();
+    let mut remaining = IMAGE_BUDGET;
+    collect_images(&parsed, ids, &mut images, &mut remaining);
+    images.retain(|_, url| !url.is_empty());
+    Ok(images)
+}
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(35);
@@ -513,6 +578,42 @@ pub async fn send_smtp(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_images_require_requested_unique_ids_and_raster_bytes() {
+        let mut raw = String::from("Content-Type: multipart/related; boundary=x\r\n\r\n");
+        for (id, data) in [
+            ("logo@test.example", "R0lGODlh"),
+            ("duplicate", "R0lGODlh"),
+            ("duplicate", "R0lGODlh"),
+            ("unreferenced", "R0lGODlh"),
+            ("fake", "PHN2Zy8+"),
+        ] {
+            raw.push_str(&format!("--x\r\nContent-Type: image/png\r\nContent-ID: <{id}>\r\nContent-Transfer-Encoding: base64\r\n\r\n{data}\r\n"));
+        }
+        raw.push_str("--x--\r\n");
+        let ids = [
+            "logo@test.example".into(),
+            "duplicate".into(),
+            "fake".into(),
+        ];
+        let images = inline_images(raw.as_bytes(), &ids).unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(
+            images["logo@test.example"],
+            "data:image/gif;base64,R0lGODlh"
+        );
+        assert!(extract_files(raw.as_bytes()).unwrap().1.is_empty());
+        let mut budget = 5;
+        let mut limited = InlineImages::new();
+        collect_images(
+            &mailparse::parse_mail(raw.as_bytes()).unwrap(),
+            &ids,
+            &mut limited,
+            &mut budget,
+        );
+        assert!(limited.values().all(String::is_empty));
+    }
 
     #[test]
     fn rejected_credentials_pause_sync_but_a_lost_connection_does_not() {

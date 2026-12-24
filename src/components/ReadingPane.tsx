@@ -499,7 +499,7 @@ function AttachmentCard({
           <span className="attachment-name">{attachment.name}</span>
           <span className="attachment-size">
             {busy === null
-              ? formatBytes(attachment.size)
+              ? (attachment.size ? formatBytes(attachment.size) : "Size unavailable")
               : busy === "open"
                 ? "Opening..."
                 : "Saving..."}

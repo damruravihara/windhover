@@ -81,6 +81,7 @@ interface TestHooks {
   syncs: { accountId: string; inboxOnly: boolean }[];
   syncProblems: Record<string, "connection" | "signin" | "pending" | "interrupted">;
   holdSync?: Promise<void>;
+  holdFiles?: Promise<void>;
   incoming: { subject: string; fromName: string }[];
   failFiles: boolean;
   failDrafts: boolean;
@@ -510,10 +511,10 @@ export async function loadInlineImages(id: string, ids: string[]): Promise<Recor
 }
 
 export async function loadAttachments(id: string): Promise<OutgoingAttachment[]> {
-  await new Promise((resolve) => window.setTimeout(resolve, 250));
+  await hooks.holdFiles;
   if (hooks.failFiles) throw new Error("The server did not answer in time.");
   const message = loadState().messages.find((entry) => entry.id === id);
-  return (message?.attachments ?? []).map((file) => ({ ...file, dataBase64: "SGVsbG8=" }));
+  return (message?.attachments ?? []).map((file) => ({ ...file, size: 5, dataBase64: "SGVsbG8=" }));
 }
 
 export async function saveAttachment(id: string, index: number): Promise<string> {

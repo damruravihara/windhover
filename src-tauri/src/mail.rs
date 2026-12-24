@@ -276,17 +276,7 @@ fn collect_parts<'a>(
         return;
     }
 
-    let disposition = part.get_content_disposition();
-    let filename = disposition
-        .params
-        .get("filename")
-        .cloned()
-        .or_else(|| part.ctype.params.get("name").cloned())
-        .filter(|name| !name.trim().is_empty());
-    let explicit_attachment = disposition.disposition == DispositionType::Attachment;
-    let is_body_text =
-        (mime == "text/plain" || mime == "text/html") && !explicit_attachment && filename.is_none();
-
+    let (filename, is_body_text) = part_role(part);
     if is_body_text {
         if let Ok(body) = part.get_body() {
             if !body.trim().is_empty() {
@@ -305,6 +295,22 @@ fn collect_parts<'a>(
         let size = bytes.len() as u64;
         attachments.push((Attachment { name, size, mime }, bytes));
     }
+}
+
+fn part_role(part: &ParsedMail<'_>) -> (Option<String>, bool) {
+    let mime = part.ctype.mimetype.to_ascii_lowercase();
+    let disposition = part.get_content_disposition();
+    let filename = disposition
+        .params
+        .get("filename")
+        .cloned()
+        .or_else(|| part.ctype.params.get("name").cloned())
+        .filter(|name| !name.trim().is_empty());
+    let explicit_attachment = disposition.disposition == DispositionType::Attachment;
+    let is_body_text =
+        (mime == "text/plain" || mime == "text/html") && !explicit_attachment && filename.is_none();
+
+    (filename, is_body_text)
 }
 
 /// The files of a message, in the order `parse_rfc822` lists them, along with
@@ -332,6 +338,52 @@ pub fn parse_rfc822(
     let parsed = mailparse::parse_mail(raw)
         .map_err(|e| AppError::Mail(format!("Could not parse an incoming message: {e}")))?;
 
+    Ok(index_message(parsed, remote_uid, is_read, is_starred))
+}
+
+/// The index consumes leaf parts in MIME order. A header-only leaf must
+/// never stand in for readable text if the server misreported its role.
+pub(crate) fn index_sections(
+    header: &[u8],
+    leaves: &[(Vec<u8>, bool)],
+    uid: u32,
+    read: bool,
+    starred: bool,
+) -> Option<IncomingMessage> {
+    let mut root = mailparse::parse_mail(header).ok()?;
+    let multipart = root
+        .ctype
+        .mimetype
+        .to_ascii_lowercase()
+        .starts_with("multipart/");
+    if multipart == leaves.is_empty()
+        || !root.subparts.is_empty()
+        || (leaves.is_empty() && part_role(&root).1)
+    {
+        return None;
+    }
+    for (raw, downloaded) in leaves {
+        let leaf = mailparse::parse_mail(raw).ok()?;
+        if leaf
+            .ctype
+            .mimetype
+            .to_ascii_lowercase()
+            .starts_with("multipart/")
+            || (!downloaded && part_role(&leaf).1)
+        {
+            return None;
+        }
+        root.subparts.push(leaf);
+    }
+    Some(index_message(root, uid, read, starred))
+}
+
+fn index_message(
+    parsed: ParsedMail<'_>,
+    remote_uid: u32,
+    is_read: bool,
+    is_starred: bool,
+) -> IncomingMessage {
     let mut subject = parsed
         .headers
         .get_first_value("Subject")
@@ -390,7 +442,7 @@ pub fn parse_rfc822(
         .filter(|id| !id.is_empty())
         .unwrap_or_else(|| format!("synth:{timestamp}:{from_email}:{subject}"));
 
-    Ok(IncomingMessage {
+    IncomingMessage {
         folder: "inbox".into(),
         remote_uid,
         message_id,
@@ -411,7 +463,7 @@ pub fn parse_rfc822(
         in_reply_to: message_ids(&parsed, "In-Reply-To"),
         references: message_ids(&parsed, "References"),
         reply_to: parse_header_contacts(&parsed, "Reply-To"),
-    })
+    }
 }
 
 fn add_thread(builder: MessageBuilder, thread: Option<&Thread>) -> MessageBuilder {

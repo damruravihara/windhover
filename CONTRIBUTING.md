@@ -49,9 +49,15 @@ Run `cargo test --manifest-path src-tauri/Cargo.toml --lib selective_attachment_
 
 To compare embedded image transfers, run `cargo test --manifest-path src-tauri/Cargo.toml --lib selective_image_transfer -- --nocapture`. An in-memory IMAP server serves the same generated message through both paths. The test checks that the decoded images match and reports FETCH response bytes, excluding login and mailbox selection. It does not measure network latency or memory use.
 
-For the Windows app, run `npm run desktop:build` and then `npm run bench:desktop`. The desktop smoke test starts with an empty temporary profile, adds generated mail and reloads the inbox. Leave the window visible and untouched until it closes. The benchmark skips screenshots and removes its test profile on exit.
+### Windows resource benchmarks
 
-The report includes private working memory and idle CPU across Windhover and its WebView2 processes. CPU is a percentage of total machine capacity. The interaction times include browser automation, and search includes the delay while typing. Inbox reload measures an already running window. These checks do not measure live mail delivery, network sync or cold startup. Compare runs on the same machine at the same display size, with other workloads quiet.
+Run `npm run bench:resources` after building the interface. It runs two release tests in separate Windows processes so each has an independent peak working set. Each process includes a simulated IMAP server connected through an in-memory stream. The sync case imports generated mail into in-memory SQLite. The attachment case streams a large file through the download, decode, cache and file-writing path, then releases the cache. It leaves the external viewer closed. The report includes the working set before and after each operation, the process peak and the memory remaining above the starting point after cache release.
+
+Run `npm run desktop:build` followed by `npm run bench:desktop` for the desktop measurements. Leave the window untouched. The harness launches a new process with an empty temporary profile and times how long it takes to observe the sign-in heading. This includes debugger connection and automation overhead. OS caches may be warm. It seeds 100,000 synthetic messages and measures inbox reload, opening mail, search, and idle CPU and private working set while visible and minimized. CPU is a percentage of total machine capacity across the app and its WebView2 processes. Search includes the typing delay. The harness restores and closes the window and removes the test profile.
+
+Reports go to `test-results/core-release.json` and `test-results/desktop-release.json`. The limits in `scripts/bench-checks.mjs` catch large regressions. To check a change against a previous run, save a copy of the JSON and append `-- --baseline path/to/copy.json` to the matching npm command. Compare the same machine, build profile, display size and theme with other workloads quiet. The comparison allows 30% growth with a minimum tolerance of 50 ms, 12 MiB or 0.25 CPU percentage points. Rerun noisy results before drawing conclusions.
+
+GitHub runs the resource cases in separate debug processes and tests the regression checks. Desktop timing requires an interactive Windows session. None of these fixtures measures live provider performance.
 
 ## Releases
 

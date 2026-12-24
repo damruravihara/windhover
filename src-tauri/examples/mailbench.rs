@@ -58,7 +58,7 @@ fn main() {
     let total_messages: usize = std::env::args()
         .nth(1)
         .and_then(|value| value.parse().ok())
-        .unwrap_or(25_000);
+        .unwrap_or(if desktop { 100_000 } else { 25_000 });
     let mut db = if desktop {
         desktop_fixture()
     } else {

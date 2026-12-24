@@ -874,6 +874,9 @@ pub async fn open_external(url: String) -> AppResult<()> {
         .map_err(|error| AppError::Validation(format!("The link could not be opened: {error}")))
 }
 
+#[cfg(all(test, windows))]
+mod resources;
+
 #[cfg(test)]
 mod tests {
     use super::*;

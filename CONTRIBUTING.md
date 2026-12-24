@@ -43,6 +43,8 @@ The interface tests rewrite `docs/screenshots`. Only commit the images you meant
 
 `npm run bench` times imports and warm queries in an in-memory database. Use `npm run bench -- 100000` for a larger generated mailbox. Compare the same mailbox size before and after a change.
 
+To compare embedded image transfers, run `cargo test --manifest-path src-tauri/Cargo.toml --lib selective_image_transfer -- --nocapture`. An in-memory IMAP server serves the same generated message through both paths. The test checks that the decoded images match and reports FETCH response bytes, excluding login and mailbox selection. It does not measure network latency or memory use.
+
 For the Windows app, run `npm run desktop:build` and then `npm run bench:desktop`. The desktop smoke test starts with an empty temporary profile, adds generated mail and reloads the inbox. Leave the window visible and untouched until it closes. The benchmark skips screenshots and removes its test profile on exit.
 
 The report includes private working memory and idle CPU across Windhover and its WebView2 processes. CPU is a percentage of total machine capacity. The interaction times include browser automation, and search includes the delay while typing. Inbox reload measures an already running window. These checks do not measure live mail delivery, network sync or cold startup. Compare runs on the same machine at the same display size, with other workloads quiet.

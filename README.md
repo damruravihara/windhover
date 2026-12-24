@@ -14,7 +14,7 @@ A calm, local-first mail app for Windows, with a glass interface and a Rust core
 - Searches downloaded mail on your own computer
 - Writes, replies and forwards with attachments, and saves drafts to your mail server
 - Checks for new mail in the background and shows Windows notifications
-- Shows embedded logos and signatures with **Load embedded images**. This downloads the message from your mail server and leaves remote images blocked.
+- Shows embedded logos and signatures with **Load embedded images**. Windhover requests just the embedded images when the mail server supports it. Remote images stay blocked.
 - Blocks remote images until you allow them, and has no tracking or telemetry
 - Comes with five themes, each in light and dark
 

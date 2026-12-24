@@ -25,9 +25,15 @@ pub type ImapStream = tokio_rustls::client::TlsStream<TcpStream>;
 pub type MailFile = (Attachment, Vec<u8>);
 
 pub type InlineImages = std::collections::HashMap<String, String>;
-const IMAGE_BUDGET: usize = 5 * 1024 * 1024;
+pub(crate) const IMAGE_BUDGET: usize = 5 * 1024 * 1024;
 
-fn collect_images(
+pub(crate) fn requested_cid<'a>(header: &'a str, ids: &[String]) -> Option<&'a str> {
+    let id = header.trim().trim_start_matches('<').trim_end_matches('>');
+    (!id.is_empty() && id.len() <= 512 && ids.iter().take(32).any(|wanted| wanted == id))
+        .then_some(id)
+}
+
+pub(crate) fn collect_images(
     part: &ParsedMail<'_>,
     ids: &[String],
     images: &mut InlineImages,
@@ -43,10 +49,9 @@ fn collect_images(
     let Some(header) = part.headers.get_first_value("Content-ID") else {
         return;
     };
-    let id = header.trim().trim_start_matches('<').trim_end_matches('>');
-    if id.is_empty() || id.len() > 512 || !ids.iter().take(32).any(|wanted| wanted == id) {
+    let Some(id) = requested_cid(&header, ids) else {
         return;
-    }
+    };
     if let Some(previous) = images.get_mut(id) {
         previous.clear();
         return;

@@ -54,6 +54,7 @@ const notificationEntry = () =>
 const entryBefore = notificationEntry();
 
 let logs = "";
+const launched = performance.now();
 const child = spawn(exe, [], {
   env: {
     ...process.env,
@@ -76,7 +77,8 @@ child.on("exit", (code, signal) => {
 });
 
 async function waitForDebugger() {
-  for (let attempt = 0; attempt < 80; attempt += 1) {
+  const deadline = performance.now() + 40_000;
+  while (performance.now() < deadline) {
     if (exited) {
       throw new Error(`Windhover exited before its window appeared: ${JSON.stringify(exitInfo)}\n${logs}`);
     }
@@ -86,7 +88,7 @@ async function waitForDebugger() {
     } catch {
       // The WebView process is still starting.
     }
-    await sleep(500);
+    await sleep(benchmark ? 50 : 500);
   }
   throw new Error(`Timed out waiting for WebView2 debugger on port ${port}.\n${logs}`);
 }
@@ -124,6 +126,7 @@ try {
   );
   // A fresh data folder has no accounts, so the app asks to sign in.
   await page.getByRole("heading", { name: "Sign in to Windhover" }).waitFor({ timeout: 30_000 });
+  const freshProfileSignInMs = Math.round(performance.now() - launched);
   const shell = await page.evaluate(async () => ({
     title: document.title,
     hasTauriRuntime: "__TAURI_INTERNALS__" in window,
@@ -232,7 +235,7 @@ try {
 
   if (benchmark) {
     const { benchDesktop } = await import("./bench-desktop.mjs");
-    await benchDesktop(page, child.pid, smokeDataDir);
+    await benchDesktop(page, child.pid, smokeDataDir, freshProfileSignInMs);
   }
 
   // Closing through the real titlebar control should shut the host process down.

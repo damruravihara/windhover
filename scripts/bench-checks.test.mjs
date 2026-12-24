@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { checkReport } from "./bench-checks.mjs";
+
+const core = {
+  suite: "core", profile: "release", syncMessages: 200, attachmentBytes: 9437184,
+  syncPeakMiB: 20, attachmentPeakMiB: 42, attachmentRetainedMiB: 2,
+};
+
+const desktop = {
+  suite: "desktop", profile: "release", theme: "glass", messages: 100000,
+  freshProfileSignInMs: 800, inboxReloadMs: 400, medianClickToHeadingMs: 100,
+  medianSearchToRowMs: 160, idleCpuPercent: 0.1, minimizedIdleCpuPercent: 0,
+  privateWorkingSetMiB: 220, minimizedPrivateWorkingSetMiB: 140,
+};
+
+test("absolute budgets apply even without a baseline", () => {
+  checkReport(core);
+  checkReport(desktop);
+  assert.throws(() => checkReport({ ...core, attachmentRetainedMiB: 25 }), /attachmentRetainedMiB/);
+  assert.throws(() => checkReport({ ...desktop, minimizedIdleCpuPercent: 4 }), /minimizedIdleCpuPercent/);
+});
+
+test("same-machine comparison allows jitter and rejects regressions", () => {
+  checkReport({ ...desktop, medianClickToHeadingMs: 145, minimizedIdleCpuPercent: 0.15 }, desktop);
+  assert.throws(() => checkReport({ ...desktop, medianClickToHeadingMs: 170 }, desktop), /medianClick/);
+  assert.throws(() => checkReport({ ...core, attachmentPeakMiB: 60 }, core), /attachmentPeak/);
+});
+
+test("measurements and fixtures must match", () => {
+  assert.throws(() => checkReport({ ...core, syncPeakMiB: 0 }), /Invalid measurement/);
+  assert.throws(() => checkReport({ ...core, syncPeakMiB: NaN }), /Invalid measurement/);
+  assert.throws(() => checkReport(core, { ...core, profile: "debug" }), /profile/);
+  assert.throws(() => checkReport(core, { ...core, syncMessages: 20 }), /syncMessages/);
+  assert.throws(() => checkReport(desktop, { ...desktop, messages: 25000 }), /messages/);
+  assert.throws(() => checkReport(desktop, { ...desktop, inboxReloadMs: undefined }), /Invalid baseline/);
+});

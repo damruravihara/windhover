@@ -1,15 +1,30 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { saveReport } from "./bench-checks.mjs";
 
 function median(samples) {
   return Math.round(samples.sort((a, b) => a - b)[Math.floor(samples.length / 2)]);
 }
 
-function measureIdle(pid) {
+function measureIdle(pid, minimized = false) {
   // Use built-in Windows counters and include only this window's WebView2 tree.
   const counters = String.raw`
     $ErrorActionPreference = "Stop"
     $ids = @([int]$env:WINDHOVER_BENCH_PID)
+    $window = (Get-Process -Id $ids[0]).MainWindowHandle
+    Add-Type -Name BenchWindow -Namespace Windhover -MemberDefinition @'
+      [System.Runtime.InteropServices.DllImport("user32.dll")]
+      public static extern bool IsIconic(System.IntPtr handle);
+      [System.Runtime.InteropServices.DllImport("user32.dll")]
+      public static extern bool ShowWindowAsync(System.IntPtr handle, int command);
+'@
+    $minimized = $env:WINDHOVER_MINIMIZED -eq "1"
+    function Assert-WindowState {
+      if ($window -eq [IntPtr]::Zero -or [Windhover.BenchWindow]::IsIconic($window) -ne $minimized) {
+        throw "Window state changed. Leave Windhover untouched during the benchmark."
+      }
+    }
+    Assert-WindowState
     $webviews = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"
     do {
       $next = @($webviews | Where-Object {
@@ -27,6 +42,8 @@ function measureIdle(pid) {
     Start-Sleep -Seconds 15
     $after = (Get-Process -Id $ids | Measure-Object CPU -Sum).Sum
     $capacity = $watch.Elapsed.TotalSeconds * [Environment]::ProcessorCount
+    Assert-WindowState
+    if ($minimized) { [void][Windhover.BenchWindow]::ShowWindowAsync($window, 9) }
     [pscustomobject]@{
       processes = $ids.Count
       idleCpuPercent = [Math]::Round(100 * ($after - $before) / $capacity, 3)
@@ -34,14 +51,17 @@ function measureIdle(pid) {
     } | ConvertTo-Json
   `;
   return JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", counters], {
-    env: { ...process.env, WINDHOVER_BENCH_PID: String(pid) },
+    env: { ...process.env, WINDHOVER_BENCH_PID: String(pid), WINDHOVER_MINIMIZED: minimized ? "1" : "0" },
     encoding: "utf8",
   }));
 }
 
-export async function benchDesktop(page, pid, dataDir) {
+export async function benchDesktop(page, pid, dataDir, freshProfileSignInMs) {
   const seeder = path.resolve("src-tauri/target/release/examples/mailbench.exe");
-  execFileSync(seeder, ["--desktop"], { cwd: dataDir, stdio: "inherit" });
+  const seeded = execFileSync(seeder, ["--desktop"], { cwd: dataDir, encoding: "utf8" });
+  const messages = Number(seeded.match(/Seeded (\d+) generated messages/)?.[1]);
+  if (messages !== 100000) throw new Error("Rebuild mailbench for the 100,000-message fixture.");
+  console.log(seeded.trim());
   const start = performance.now();
   await page.reload();
   await page.locator(".message-header h1").waitFor();
@@ -50,6 +70,11 @@ export async function benchDesktop(page, pid, dataDir) {
   // Let the initial sync error for the offline fixture and its toast settle.
   await page.waitForTimeout(9000);
   const idle = measureIdle(pid);
+  // Compare the same inbox before any search or message navigation.
+  await page.getByRole("button", { name: "Minimize window" }).click();
+  await page.waitForTimeout(9000);
+  const minimized = measureIdle(pid, true);
+  await page.waitForFunction(() => !document.hidden);
 
   const open = [];
   for (let i = 2; i <= 16; i++) {
@@ -64,7 +89,7 @@ export async function benchDesktop(page, pid, dataDir) {
     open.push(performance.now() - started);
   }
   const search = [];
-  for (let i = 12001; i <= 12005; i++) {
+  for (let i = 90001; i <= 90005; i++) {
     const started = performance.now();
     await page.locator("#mail-search").fill("windhoveritem" + i);
     // Sample on animation frames. Locator retries can round a short search
@@ -75,11 +100,17 @@ export async function benchDesktop(page, pid, dataDir) {
     );
     search.push(performance.now() - started);
   }
-  console.log(JSON.stringify({
+  saveReport({
+    suite: "desktop",
+    profile: "release",
+    messages,
+    freshProfileSignInMs,
+    minimizedIdleCpuPercent: minimized.idleCpuPercent,
+    minimizedPrivateWorkingSetMiB: minimized.privateWorkingSetMiB,
     theme: await page.locator("html").getAttribute("data-theme-id"),
     ...idle,
     inboxReloadMs,
     medianClickToHeadingMs: median(open),
     medianSearchToRowMs: median(search),
-  }, null, 2));
+  });
 }

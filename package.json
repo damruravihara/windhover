@@ -20,6 +20,7 @@
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --lib",
     "check:contrast": "node scripts/check-contrast.mjs",
     "bench": "cargo run --release --manifest-path src-tauri/Cargo.toml --example mailbench",
+    "bench:resources": "node scripts/bench-resources.mjs",
     "bench:desktop": "cargo build --release --manifest-path src-tauri/Cargo.toml --example mailbench --features tauri/custom-protocol && node scripts/desktop-smoke.mjs --bench",
     "themes:data": "node scripts/generate-themes.mjs"
   },

@@ -6,7 +6,7 @@
 
 use crate::db::{Database, DraftUpload, Location, Pending, RemoteFlags};
 use crate::error::{AppError, AppResult};
-use crate::mail::{build_draft, extract_files, parse_rfc822, COMMAND_TIMEOUT};
+use crate::mail::{build_draft, parse_rfc822, COMMAND_TIMEOUT};
 use crate::models::NewMail;
 use async_imap::types::{Flag, NameAttribute};
 use async_imap::Session;
@@ -710,7 +710,16 @@ pub async fn fetch_message<T: Stream>(
         )
     })?;
     // Never hand over the files of some other message.
-    if location.message_id.starts_with('<') && extract_files(&raw)?.0 != location.message_id {
+    // Check the header without decoding all attachments before the caller needs them.
+    use mailparse::MailHeaderMap;
+    if location.message_id.starts_with('<')
+        && mailparse::parse_headers(&raw)
+            .ok()
+            .and_then(|(headers, _)| headers.get_first_value("Message-ID"))
+            .unwrap_or_default()
+            .trim()
+            != location.message_id
+    {
         return Err(AppError::Mail(
             "The server returned a different message. Sync, then try again.".into(),
         ));

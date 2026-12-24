@@ -1,4 +1,5 @@
 use super::*;
+use crate::mail::extract_files;
 use crate::models::{
     AddAccountInput, DraftContent, ListRequest, MessageSummary, OutgoingAttachment,
     SaveDraftRequest, SetStateRequest,

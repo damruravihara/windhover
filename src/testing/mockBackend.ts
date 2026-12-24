@@ -504,6 +504,11 @@ export async function discardDraft(_accountId: string, id: string): Promise<void
   persist();
 }
 
+export async function loadInlineImages(id: string, ids: string[]): Promise<Record<string, string>> {
+  if (id !== "demo-001" || !ids.includes("logo@demo.test")) return {};
+  return { "logo@demo.test": "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" };
+}
+
 export async function loadAttachments(id: string): Promise<OutgoingAttachment[]> {
   await new Promise((resolve) => window.setTimeout(resolve, 250));
   if (hooks.failFiles) throw new Error("The server did not answer in time.");

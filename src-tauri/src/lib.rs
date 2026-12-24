@@ -123,6 +123,7 @@ pub fn run() {
             commands::close_drafts,
             commands::discard_draft,
             commands::load_attachments,
+            commands::load_inline_images,
             commands::save_attachment,
             commands::open_attachment,
             commands::notify_new_mail,

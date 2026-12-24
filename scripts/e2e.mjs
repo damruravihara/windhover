@@ -244,12 +244,41 @@ await page.waitForTimeout(650);
 await shot("01-inbox-light");
 await page.waitForFunction(() => document.fonts.status === "loaded");
 
+// Embedded and remote images have independent controls, scoped to this message.
+let trackerRequests = 0;
+await page.route("https://tracker.test/**", (route) => {
+  trackerRequests += 1;
+  return route.abort();
+});
+await page.evaluate(() => {
+  const state = JSON.parse(localStorage.getItem("windhover.mock.v1"));
+  state.messages.find((message) => message.id === "demo-001").bodyHtml =
+    '<img src="cid:logo@demo.test">'.repeat(2) + '<img src="https://tracker.test/pixel">';
+  localStorage.setItem("windhover.mock.v1", JSON.stringify(state));
+});
+await page.reload({ waitUntil: "networkidle" });
+const loadEmbedded = page.getByRole("button", { name: "Load embedded images" });
+await loadEmbedded.waitFor();
+assert.equal(await page.locator(".email-content img[src]").count(), 0);
+await loadEmbedded.click();
+await page.waitForFunction(() => document.querySelectorAll('.email-content img[src^="data:image/gif"]').length === 2);
+await page.getByText("One remote image is blocked").waitFor();
+await page.locator('.mail-row[data-message-id="demo-002"] .mail-open').click();
+await page.getByRole("heading", { name: "One small thing before we lock the brief" }).waitFor();
+await page.locator('.mail-row[data-message-id="demo-001"] .mail-open').click();
+await loadEmbedded.waitFor();
+assert.equal(await page.locator(".email-content img[src]").count(), 0);
+assert.equal(trackerRequests, 0);
+await page.unroute("https://tracker.test/**");
+pass("embedded images load on demand, stay local and reset on navigation");
+
 // Sender-designed mail keeps its own styles in a frame that cannot run scripts.
 await page.evaluate(() => {
   const nest = (inner) => `<table width="100%" cellpadding="0"><tr><td>${inner}</td></tr></table>`;
   const state = JSON.parse(window.localStorage.getItem("windhover.mock.v1"));
   state.messages.find((message) => message.id === "demo-001").bodyHtml =
     "<style>html, body { height: 100% !important } #deep { color: rgb(1, 2, 3) }</style><div style='width:900px;height:400px'>Banner</div><script>parent.hacked = 1</script>" +
+    '<img alt="Signature" src="CID:logo%40demo.test"><img alt="Missing" src="cid:missing">' +
     '<img src="https://tracker.invalid/p.gif" onerror="parent.hacked = 1">' +
     nest(nest(nest(nest(nest('<span id="deep">Build succeeded</span>'))))) +
     nest('<table width="100%"><tr><td bgcolor="#007acc"><a href="https://example.com/">View results</a></td></tr></table>') +
@@ -271,6 +300,15 @@ const mail = await mailFrame.locator("body").evaluate((body) => {
 });
 assert.deepEqual(mail, { size: 14, color: "rgb(1, 2, 3)", active: 0, background: "#007acc" });
 await page.getByText("One remote image is blocked").waitFor();
+await page.getByRole("button", { name: "Load embedded images" }).click();
+await page.waitForFunction(() => {
+  const doc = document.querySelector(".mail-frame")?.contentDocument;
+  return doc?.querySelector('img[alt="Signature"]')?.naturalWidth === 1;
+});
+assert.equal(await mailFrame.locator("img[src]").count(), 1);
+assert.equal(await mailFrame.locator('img[alt="Missing"]').getAttribute("src"), null);
+await page.getByText("One remote image is blocked").waitFor();
+await page.getByText(/Some embedded images are missing/).waitFor();
 // The frame grows to its content, and shortcuts still work from inside it.
 await page.waitForFunction(() => {
   const frame = document.querySelector(".mail-frame");

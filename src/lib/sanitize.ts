@@ -3,6 +3,8 @@ import DOMPurify from "dompurify";
 export interface SanitizedEmail {
   html: string;
   blockedImages: number;
+  inlineIds: string[];
+  missingInline: boolean;
   /** The sender styled it: `html` is then a whole document for a sandboxed frame. */
   designed: boolean;
 }
@@ -26,7 +28,11 @@ function isDataTable(table: HTMLTableElement): boolean {
  * frame that cannot run scripts, whose policy blocks remote content until the
  * reader allows it. Plain mail takes Windhover's typography.
  */
-export function sanitizeEmail(rawHtml: string, allowRemoteImages: boolean): SanitizedEmail {
+export function sanitizeEmail(
+  rawHtml: string,
+  allowRemoteImages: boolean,
+  embedded?: Map<string, string>,
+): SanitizedEmail {
   const clean = DOMPurify.sanitize(rawHtml, {
     USE_PROFILES: { html: true },
     WHOLE_DOCUMENT: true,
@@ -69,6 +75,10 @@ export function sanitizeEmail(rawHtml: string, allowRemoteImages: boolean): Sani
 
   const document = new DOMParser().parseFromString(clean, "text/html");
   let blockedImages = 0;
+  const inlineIds = new Set<string>();
+  let missingInline = false;
+  // Repeated references must not turn one large image into unbounded HTML.
+  let remaining = 8 * 1024 * 1024;
 
   document.body.querySelectorAll("a").forEach((anchor) => {
     const href = (anchor.getAttribute("href") ?? "").trim();
@@ -82,6 +92,27 @@ export function sanitizeEmail(rawHtml: string, allowRemoteImages: boolean): Sani
 
   document.body.querySelectorAll("img").forEach((image) => {
     const source = (image.getAttribute("src") ?? "").trim();
+    if (/^cid:/i.test(source)) {
+      image.removeAttribute("src");
+      let id = source.slice(4);
+      try {
+        id = decodeURIComponent(id);
+      } catch {
+        // Some senders use a literal percent sign in the Content-ID.
+      }
+      id = id.trim().replace(/^<|>$/g, "");
+      if (!id || id.length > 512) return;
+      if (inlineIds.size < 32) inlineIds.add(id);
+      const data = embedded?.get(id);
+      if (data && data.length <= remaining) {
+        remaining -= data.length;
+        image.setAttribute("loading", "lazy");
+        image.setAttribute("src", data);
+      } else {
+        missingInline = true;
+      }
+      return;
+    }
     const isRemote = REMOTE.test(source);
     if (isRemote && !allowRemoteImages) {
       image.removeAttribute("src");
@@ -110,13 +141,14 @@ export function sanitizeEmail(rawHtml: string, allowRemoteImages: boolean): Sani
   });
 
   const designed = document.querySelector(DESIGN) !== null;
+  const status = { designed, inlineIds: [...inlineIds], missingInline };
   if (!designed) {
     // Class and ID names must not reach the app's own stylesheet.
     document.body.querySelectorAll("[class], [id]").forEach((element) => {
       element.removeAttribute("class");
       element.removeAttribute("id");
     });
-    return { html: document.body.innerHTML, blockedImages, designed };
+    return { html: document.body.innerHTML, ...status, blockedImages };
   }
 
   if (!allowRemoteImages) {
@@ -131,7 +163,7 @@ export function sanitizeEmail(rawHtml: string, allowRemoteImages: boolean): Sani
       if (REMOTE_CSS.test(css)) blockedImages += 1;
     });
   }
-  return { html: frameDocument(document, allowRemoteImages), blockedImages, designed };
+  return { html: frameDocument(document, allowRemoteImages), ...status, blockedImages };
 }
 
 function frameDocument(source: Document, allowRemoteImages: boolean): string {

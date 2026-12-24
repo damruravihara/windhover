@@ -11,7 +11,7 @@ A calm, local-first mail app for Windows, with a glass interface and a Rust core
 - Connects to **Outlook and Microsoft 365**, **Gmail** (with an app password), and other **IMAP/SMTP** mail servers
 - Syncs all folders both ways, and works offline with the mail it has
 - Moves mail to built-in folders and your own server folders, even offline
-- Keeps text and HTML available for offline reading and search. When the server supports it, Windhover skips attachment contents during sync. Opening, saving or forwarding a file requires a connection unless its contents are already in memory.
+- Keeps text and HTML available for offline reading and search. When the server supports it, Windhover skips attachment contents during sync. Opening or saving a file requests just that attachment when possible.
 - Writes, replies and forwards with attachments, and saves drafts to your mail server
 - Checks for new mail in the background and shows Windows notifications
 - Shows embedded logos and signatures with **Load embedded images**. Windhover requests just the embedded images when the mail server supports it. Remote images stay blocked.
@@ -95,7 +95,7 @@ The picker shows destinations in the current mailbox, including your own folders
 - Windhover checks for mail while open, including when minimized. You can read downloaded mail offline. When the connection returns, Windhover checks all folders and tries to upload pending changes.
 - The sidebar shows the next retry after a sync problem. Choose **Sync mail now** to try sooner. If you see **Check sign-in**, check your account settings and try syncing manually. Windhover never automatically resends an outgoing email.
 - You write in plain text. Formatted drafts from other apps lose their formatting when edited here.
-- Pictures embedded in a message are not shown in place.
+- Opening or saving attachments needs a connection unless the file is cached. Windhover keeps recently downloaded files from one message in memory. Forwarding needs the complete set of attachments and may download the whole message.
 - You can attach up to eight files, 10 MB each and 20 MB in total.
 - Sending, drafts and attachments have been tried with Outlook, but nothing has been tested with Gmail yet.
 

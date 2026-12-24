@@ -297,7 +297,7 @@ fn collect_parts<'a>(
     }
 }
 
-fn part_role(part: &ParsedMail<'_>) -> (Option<String>, bool) {
+pub(crate) fn part_role(part: &ParsedMail<'_>) -> (Option<String>, bool) {
     let mime = part.ctype.mimetype.to_ascii_lowercase();
     let disposition = part.get_content_disposition();
     let filename = disposition

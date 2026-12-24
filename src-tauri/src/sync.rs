@@ -654,8 +654,10 @@ async fn remove_old_drafts<T: Stream>(
     Ok(())
 }
 
+mod attachments;
 mod download;
 mod images;
+pub use attachments::{fetch_attachment, AttachmentDownload};
 pub use images::fetch_inline_images;
 
 async fn message_uid<T: Stream>(session: &mut Session<T>, location: &Location) -> AppResult<u32> {

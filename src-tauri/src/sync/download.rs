@@ -14,12 +14,16 @@ struct Leaf {
     body: bool,
 }
 
-fn plan(body: &BodyStructure<'_>, path: &mut Vec<u32>, leaves: &mut Vec<Leaf>) -> Option<()> {
+fn plan(
+    body: &BodyStructure<'_>,
+    path: &mut Vec<u32>,
+    leaves: &mut Vec<(Leaf, u32)>,
+) -> Option<()> {
     // Bound the generated FETCH command, including deeply nested messages.
     if path.len() > 12 || leaves.len() >= 64 {
         return None;
     }
-    let common = match body {
+    let (common, octets) = match body {
         BodyStructure::Multipart { bodies, .. } => {
             if bodies.is_empty() {
                 return None;
@@ -31,9 +35,9 @@ fn plan(body: &BodyStructure<'_>, path: &mut Vec<u32>, leaves: &mut Vec<Leaf>) -
             }
             return Some(());
         }
-        BodyStructure::Text { common, .. }
-        | BodyStructure::Basic { common, .. }
-        | BodyStructure::Message { common, .. } => common,
+        BodyStructure::Text { common, other, .. }
+        | BodyStructure::Basic { common, other, .. }
+        | BodyStructure::Message { common, other, .. } => (common, other.octets),
     };
     let ty = &common.ty;
     let named = |params: &async_imap::imap_proto::BodyParams<'_>, key: &str| {
@@ -51,16 +55,32 @@ fn plan(body: &BodyStructure<'_>, path: &mut Vec<u32>, leaves: &mut Vec<Leaf>) -
         && !common.disposition.as_ref().is_some_and(|d| {
             d.ty.eq_ignore_ascii_case("attachment") || named(&d.params, "filename")
         });
-    leaves.push(Leaf {
-        path: path.clone(),
-        body,
-    });
+    leaves.push((
+        Leaf {
+            path: path.clone(),
+            body,
+        },
+        octets,
+    ));
     Some(())
+}
+
+pub(super) fn paths(body: &BodyStructure<'_>) -> Option<Vec<(Vec<u32>, u32)>> {
+    let mut leaves = Vec::new();
+    plan(body, &mut Vec::new(), &mut leaves)?;
+    Some(
+        leaves
+            .into_iter()
+            .map(|(leaf, size)| (leaf.path, size))
+            .collect(),
+    )
 }
 
 fn layout(body: &BodyStructure<'_>) -> Option<Vec<Leaf>> {
     let mut leaves = Vec::new();
     plan(body, &mut Vec::new(), &mut leaves)?;
+    // Sizes vary per message and must not split otherwise identical batches.
+    let mut leaves: Vec<_> = leaves.into_iter().map(|(leaf, _)| leaf).collect();
     // Whole-message fetch is cheaper when every part is readable text.
     if leaves.iter().all(|part| part.body) {
         return None;

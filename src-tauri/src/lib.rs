@@ -33,9 +33,8 @@ pub struct AppState {
     pub account_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Accounts with a push already waiting to run.
     pub queued_pushes: Mutex<HashSet<String>>,
-    /// The files of the message opened last, so saving several of them
-    /// downloads the message once.
-    pub last_files: tokio::sync::Mutex<Option<(String, commands::MailFiles)>>,
+    /// Complete or individually downloaded files of the most recent message.
+    pub last_files: tokio::sync::Mutex<Option<(String, commands::CachedFiles)>>,
 }
 
 pub fn run() {

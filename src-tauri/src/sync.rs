@@ -408,28 +408,14 @@ async fn pull_folder<T: Stream>(
         if chunk.is_empty() {
             continue;
         }
-        let context = "The download was interrupted";
-        let fetches = timed(
-            context,
-            session.uid_fetch(uid_set(&chunk), "(UID FLAGS BODY.PEEK[])"),
-        )
-        .await?;
-        let mut messages = Vec::new();
-        for fetch in drain(context, fetches).await? {
-            let (Some(uid), Some(body)) = (fetch.uid, fetch.body()) else {
-                continue;
-            };
-            let state = server.get(&uid).copied().unwrap_or_default();
-            if let Ok(mut message) = parse_rfc822(body, uid, state.read, state.starred) {
-                message.folder = folder.key();
-                if leaving
-                    .iter()
-                    .any(|removal| removal.message_id == message.message_id)
-                {
-                    continue;
-                }
-                messages.push(message);
-            }
+        let mut messages = download::chunk(session, &chunk, &server).await?;
+        messages.retain(|message| {
+            !leaving
+                .iter()
+                .any(|removal| removal.message_id == message.message_id)
+        });
+        for message in &mut messages {
+            message.folder = folder.key();
         }
         report.fetched += messages.len();
         let added = lock(db)?.insert_remote(account_id, &folder.name, messages)?;
@@ -668,6 +654,7 @@ async fn remove_old_drafts<T: Stream>(
     Ok(())
 }
 
+mod download;
 mod images;
 pub use images::fetch_inline_images;
 

@@ -650,6 +650,11 @@ fn find_file(shown: &[Attachment], files: &[mail::MailFile], index: usize) -> Op
             .is_some_and(|(file, _)| test(file))
             .then_some(index)
     };
+    // Header-only sync has no decoded size. Prefer the original position
+    // even when another attachment with the same name is empty.
+    if wanted.size == 0 {
+        return is_at(&|file| file.name == wanted.name);
+    }
     is_at(&|file| file == wanted)
         .or_else(|| files.iter().position(|(file, _)| file == wanted))
         .or_else(|| is_at(&|file| file.name == wanted.name))
@@ -799,6 +804,19 @@ mod tests {
             size: 3,
             mime: mime.into(),
         }
+    }
+
+    #[test]
+    fn deferred_files_with_duplicate_names_keep_their_positions() {
+        let mut unknown = file("a.pdf", "application/pdf");
+        unknown.size = 0;
+        let shown = [unknown.clone(), unknown.clone()];
+        let files = [
+            (file("a.pdf", "application/pdf"), vec![1, 2, 3]),
+            (unknown, vec![]),
+        ];
+        assert_eq!(find_file(&shown, &files, 0), Some(0));
+        assert_eq!(find_file(&shown, &files, 1), Some(1));
     }
 
     #[test]

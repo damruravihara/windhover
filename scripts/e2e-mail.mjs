@@ -264,8 +264,16 @@ await page.locator(".compose-sheet").waitFor({ state: "detached" });
 assert.equal((await drafts(page)).length, 1, "an untouched reply is not worth a draft");
 pass("replies quote the message, start at the top and name the message they answer");
 
-// 4. Received files open and save; forwarding brings them along.
+// 4. Received files with deferred sizes open and save, and can be forwarded.
+await page.evaluate(() => {
+  const state = JSON.parse(localStorage.getItem("windhover.mock.v1"));
+  state.messages.find((message) => message.id === "demo-001").attachments[0].size = 0;
+  localStorage.setItem("windhover.mock.v1", JSON.stringify(state));
+});
+await page.reload({ waitUntil: "networkidle" });
+await ready(page);
 await openRow(page, "demo-001");
+await page.getByText("Size unavailable", { exact: true }).waitFor();
 await page.getByRole("button", { name: "Open launch-cut-v12.pdf" }).click();
 await page.waitForFunction(() => window.windhoverTest.opened.length === 1);
 assert.equal(await hooks(page, () => window.windhoverTest.opened[0]), "demo-001/0");
@@ -273,11 +281,15 @@ await page.getByRole("button", { name: "Save shot-list.csv" }).click();
 await page.getByText("Saved to Downloads as shot-list (1).csv.").waitFor();
 await page.screenshot({ path: "docs/screenshots/20-attachments.png" });
 
-await hooks(page, () => (window.windhoverTest.failFiles = true));
+await hooks(page, () => {
+  window.windhoverTest.failFiles = true;
+  window.windhoverTest.holdFiles = new Promise((resolve) => { window.releaseFiles = resolve; });
+});
 await page.getByRole("button", { name: "Forward" }).click();
 await page.getByText("Adding the original files...").waitFor();
 const send = page.locator(".compose-send");
 assert.equal(await send.isDisabled(), true, "nothing may be sent without its files");
+await hooks(page, () => window.releaseFiles());
 await page.getByRole("alert").getByText("did not answer in time").waitFor();
 assert.equal(await send.isDisabled(), true);
 await hooks(page, () => (window.windhoverTest.failFiles = false));
@@ -290,6 +302,7 @@ await page.keyboard.press("Control+Enter");
 await page.getByText("Message forwarded.").waitFor();
 sent = await hooks(page, () => window.windhoverTest.sent.at(-1));
 assert.deepEqual(sent.attachments.map((file) => file.name), ["launch-cut-v12.pdf", "shot-list.csv"]);
+assert.equal(sent.attachments[0].size, 5, "forwarding uses the downloaded size");
 assert.equal(sent.replyToId, null, "a forward starts its own conversation");
 await page.getByRole("button", { name: "Forward" }).click();
 await page.locator(".compose-attachment-chip").nth(1).waitFor();

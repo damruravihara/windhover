@@ -1,4 +1,7 @@
 use super::*;
+
+#[path = "sync/download_tests.rs"]
+mod download_tests;
 use crate::mail::extract_files;
 use crate::models::{
     AddAccountInput, DraftContent, ListRequest, MessageSummary, OutgoingAttachment,
@@ -196,6 +199,9 @@ async fn serve_copy(stream: tokio::io::DuplexStream, raw: String, newer: usize) 
             (1..=newer + 1)
                 .map(|i| format!("* {i} FETCH (UID {} FLAGS (\\Seen))\r\n", i + 4))
                 .collect()
+        } else if command == "UID FETCH 5 (UID BODYSTRUCTURE)" {
+            // A server omitting BODYSTRUCTURE must still sync through the old path.
+            String::new()
         } else if command.starts_with("UID FETCH") {
             assert_eq!(command, "UID FETCH 5 (UID FLAGS BODY.PEEK[])");
             assert!(!fetched);

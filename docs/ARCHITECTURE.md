@@ -61,6 +61,10 @@ Search text is reduced to letters, digits and underscores in lower case before i
 
 **Downloading.** Scheduled sync checks the newest messages in each folder. The list pages through cached summaries as you scroll. **Load older mail** takes the account lock and downloads one batch of missing messages from the selected folder. It uses an exclusive UID boundary so a new arrival cannot shift the next page. The boundary advances even over duplicate messages in Gmail's All Mail. Leaving the view resets the boundary. Already downloaded UIDs are skipped, so no history cursor needs to be stored in the database.
 
+**Selective downloads.** For each batch of uncached UIDs, sync requests IMAP `BODYSTRUCTURE` and groups messages that need the same sections. For messages with files it requests the top-level header, MIME headers, and readable plain text and HTML using `BODY.PEEK`. The index uses the same MIME parser as a full download, preserving leaf order for attachment actions. IMAP reports encoded lengths. A zero attachment size in the existing metadata displays as **Size unavailable**, including for empty files. Opening, saving or forwarding files uses the original message and decoded file sizes.
+
+Messages containing only readable text use the whole-message path. Missing structures, overly complex layouts, missing sections or an omitted readable part trigger a whole-message request for the affected UIDs. The extra structure request and separate requests for different layouts can increase latency on mailboxes with few attachments.
+
 History downloads use the same parsing, draft exclusion and indexing as normal sync. They do not send notifications or mark mail as read. If a folder's UIDVALIDITY changes, its cached copy is dropped and the old UID boundary is ignored.
 
 **Removing.** Windhover only ever expunges specific UIDs. A plain `EXPUNGE` would also delete messages that another app had marked.
@@ -99,7 +103,7 @@ The window itself may only be moved, minimized, maximized and closed. No Tauri p
 
 The reader removes `cid:` image sources during sanitization. **Load embedded images** opens the mailbox read-only and checks the UID and Message-ID as it does for attachments. It requests the header and IMAP `BODYSTRUCTURE`, then batches the matching MIME headers and bodies in one `BODY.PEEK` request. Only numeric paths derived from the MIME tree enter the command. The reader checks each returned Content-ID against the expected part before decoding it.
 
-The server may omit the structure or a requested section. In that case Windhover fetches the whole message on the same connection and verifies its identity again. A different Message-ID stops the download. An available structure with no eligible images returns an empty result. The original sync and attachment downloads still fetch complete messages.
+The server may omit the structure or a requested section. In that case Windhover fetches the whole message on the same connection and verifies its identity again. A different Message-ID stops the download. An available structure with no eligible images returns an empty result. Opening, saving and forwarding attachments still fetch the complete message when its files are not cached.
 
 Rust resolves up to 32 requested Content-IDs and returns at most 5 MiB of decoded PNG, JPEG, GIF or WebP content as data URLs. Duplicate IDs and unsupported signatures are skipped. The reader also caps repeated data URLs in the generated HTML. Images live in the open reader and are discarded on navigation. Loading them leaves the remote-image policy unchanged.
 

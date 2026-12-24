@@ -11,7 +11,7 @@ A calm, local-first mail app for Windows, with a glass interface and a Rust core
 - Connects to **Outlook and Microsoft 365**, **Gmail** (with an app password), and other **IMAP/SMTP** mail servers
 - Syncs all folders both ways, and works offline with the mail it has
 - Moves mail to built-in folders and your own server folders, even offline
-- Searches downloaded mail on your own computer
+- Keeps text and HTML available for offline reading and search. When the server supports it, Windhover skips attachment contents during sync. Opening, saving or forwarding a file requires a connection unless its contents are already in memory.
 - Writes, replies and forwards with attachments, and saves drafts to your mail server
 - Checks for new mail in the background and shows Windows notifications
 - Shows embedded logos and signatures with **Load embedded images**. Windhover requests just the embedded images when the mail server supports it. Remote images stay blocked.

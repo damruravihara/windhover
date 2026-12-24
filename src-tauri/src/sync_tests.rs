@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "sync/attachment_tests.rs"]
+mod attachment_tests;
 #[path = "sync/download_tests.rs"]
 mod download_tests;
 use crate::mail::extract_files;
@@ -27,6 +29,57 @@ fn history_skips_cached_mail_and_advances_across_gaps() {
     assert!(!second.contains(&4));
     assert!(second.iter().all(|uid| *uid < next.unwrap()));
     assert_eq!(end, None);
+}
+
+pub(super) async fn scripted_session(
+    script: Vec<(&'static str, String)>,
+) -> (
+    Session<tokio::io::DuplexStream>,
+    Location,
+    tokio::task::JoinHandle<usize>,
+) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (client, server) = tokio::io::duplex(64 * 1024);
+    let peer = tokio::spawn(async move {
+        let mut server = BufReader::new(server);
+        let mut transferred = 0;
+        let setup = [
+            ("LOGIN", String::new()),
+            (
+                "EXAMINE",
+                "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n".into(),
+            ),
+        ];
+        for (expected, reply) in setup.into_iter().chain(script) {
+            let mut line = String::new();
+            server.read_line(&mut line).await.unwrap();
+            let (tag, command) = line.trim_end().split_once(' ').unwrap();
+            if expected.starts_with("UID") {
+                assert_eq!(command, expected);
+            } else {
+                assert!(command.starts_with(expected));
+            }
+            let end = format!("{tag} OK done\r\n");
+            if expected.starts_with("UID") {
+                transferred += reply.len() + end.len();
+            }
+            server.write_all(reply.as_bytes()).await.unwrap();
+            server.write_all(end.as_bytes()).await.unwrap();
+        }
+        transferred
+    });
+    let session = async_imap::Client::new(client)
+        .login("reader", "fixture")
+        .await
+        .unwrap();
+    let location = Location {
+        account_id: "demo".into(),
+        mailbox: "INBOX".into(),
+        uid: Some(7),
+        uid_validity: Some(9),
+        message_id: "<note@demo.test>".into(),
+    };
+    (session, location, peer)
 }
 
 fn listed(name: &str, attributes: Vec<NameAttribute<'static>>) -> Listed {

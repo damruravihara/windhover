@@ -8,6 +8,7 @@ use crate::sync;
 use crate::{db::Database, AppState};
 use base64::Engine as _;
 use chrono::Utc;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, Instant};
@@ -20,7 +21,50 @@ const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
 
 /// A message's files with their contents.
-pub type MailFiles = Arc<Vec<mail::MailFile>>;
+type MailFiles = Arc<Vec<mail::MailFile>>;
+
+/// Only a complete download can be forwarded. Individual files are keyed
+/// by the displayed position because a message can repeat a filename.
+pub enum CachedFiles {
+    Complete(MailFiles),
+    Selected(HashMap<usize, MailFiles>),
+}
+
+impl CachedFiles {
+    fn complete(&self) -> Option<MailFiles> {
+        match self {
+            Self::Complete(files) => Some(files.clone()),
+            Self::Selected(_) => None,
+        }
+    }
+
+    fn get(&self, shown: &[Attachment], index: usize) -> Option<(MailFiles, usize)> {
+        match self {
+            Self::Complete(files) => Some((files.clone(), find_file(shown, files, index)?)),
+            Self::Selected(files) => {
+                let cached = files.get(&index)?;
+                let file = &cached.first()?.0;
+                let wanted = shown.get(index)?;
+                (file.name == wanted.name && (wanted.size == 0 || file.size == wanted.size))
+                    .then(|| (cached.clone(), 0))
+            }
+        }
+    }
+
+    fn remember(&mut self, index: usize, file: MailFiles) {
+        let Self::Selected(files) = self else { return };
+        let bytes = file[0].0.size;
+        if bytes > MAX_TOTAL_BYTES {
+            return;
+        }
+        if files.len() >= MAX_FILES
+            || files.values().map(|entry| entry[0].0.size).sum::<u64>() + bytes > MAX_TOTAL_BYTES
+        {
+            files.clear();
+        }
+        files.insert(index, file);
+    }
+}
 
 /// The secret needed to talk to an account's mail servers right now.
 async fn credential(state: &AppState, account: &Account) -> AppResult<Credential> {
@@ -526,7 +570,7 @@ pub async fn send_message(
             state.last_files.try_lock(),
             decode_files(request.attachments),
         ) {
-            *last = Some((sent.summary.id.clone(), files));
+            *last = Some((sent.summary.id.clone(), CachedFiles::Complete(files)));
         }
     }
     find_sent_copy_soon(app, account.id, sent.summary.id.clone());
@@ -592,15 +636,19 @@ async fn message_files(state: &AppState, id: &str) -> AppResult<MailFiles> {
     }
     // Held during the download, so a second click waits instead of repeating it.
     let mut last = state.last_files.lock().await;
-    if let Some((_, files)) = last.as_ref().filter(|(cached, _)| cached == id) {
-        return Ok(files.clone());
+    if let Some(files) = last
+        .as_ref()
+        .filter(|(cached, _)| cached == id)
+        .and_then(|(_, cache)| cache.complete())
+    {
+        return Ok(files);
     }
     let (mut session, location) = message_session(state, id).await?;
     let raw = sync::fetch_message(&mut session, &location).await;
     logout(session).await;
     let raw = raw?;
     let files: MailFiles = Arc::new(mail::extract_files(&raw)?.1);
-    *last = Some((id.to_string(), files.clone()));
+    *last = Some((id.to_string(), CachedFiles::Complete(files.clone())));
     Ok(files)
 }
 
@@ -663,10 +711,42 @@ fn find_file(shown: &[Attachment], files: &[mail::MailFile], index: usize) -> Op
 /// The file shown at `index`, by the list the reader has on screen.
 async fn message_file(state: &AppState, id: &str, index: usize) -> AppResult<(MailFiles, usize)> {
     let shown = lock_db(state)?.get_message(id)?.attachments;
-    let files = message_files(state, id).await?;
-    let at = find_file(&shown, &files, index)
-        .ok_or_else(|| AppError::Validation("That attachment is no longer available.".into()))?;
-    Ok((files, at))
+    let unavailable = || AppError::Validation("That attachment is no longer available.".into());
+    shown.get(index).ok_or_else(unavailable)?;
+    if let Some(files) = lock_db(state)?.draft_files(id)? {
+        return CachedFiles::Complete(decode_files(files)?)
+            .get(&shown, index)
+            .ok_or_else(unavailable);
+    }
+    let mut last = state.last_files.lock().await;
+    if let Some(hit) = last
+        .as_ref()
+        .filter(|(cached, _)| cached == id)
+        .and_then(|(_, cache)| cache.get(&shown, index))
+    {
+        return Ok(hit);
+    }
+    let (mut session, location) = message_session(state, id).await?;
+    let download = sync::fetch_attachment(&mut session, &location, &shown, index).await;
+    logout(session).await;
+    match download? {
+        sync::AttachmentDownload::Complete(files) => {
+            let cache = CachedFiles::Complete(Arc::new(files));
+            let hit = cache.get(&shown, index).ok_or_else(unavailable)?;
+            *last = Some((id.to_owned(), cache));
+            Ok(hit)
+        }
+        sync::AttachmentDownload::Selected(file) => {
+            let files = Arc::new(vec![file]);
+            if !matches!(last.as_ref(), Some((cached, CachedFiles::Selected(_))) if cached == id) {
+                *last = Some((id.to_owned(), CachedFiles::Selected(HashMap::new())));
+            }
+            if let Some((_, cache)) = last.as_mut() {
+                cache.remember(index, files.clone());
+            }
+            Ok((files, 0))
+        }
+    }
 }
 
 /// Every file of a message, ready to be attached to another one.
@@ -804,6 +884,35 @@ mod tests {
             size: 3,
             mime: mime.into(),
         }
+    }
+
+    #[test]
+    fn cached_selections_reuse_bytes_but_cannot_replace_a_forward() {
+        let mut cache = CachedFiles::Selected(HashMap::new());
+        let mut shown = [
+            file("same.pdf", "application/pdf"),
+            file("same.pdf", "application/pdf"),
+        ];
+        let first = Arc::new(vec![(shown[0].clone(), vec![1, 2, 3])]);
+        let second = Arc::new(vec![(shown[1].clone(), vec![4, 5, 6])]);
+        cache.remember(0, first.clone());
+        assert!(cache.get(&shown, 1).is_none());
+        cache.remember(1, second.clone());
+        shown[0].size = 0;
+        assert!(Arc::ptr_eq(&cache.get(&shown, 0).unwrap().0, &first));
+        assert!(Arc::ptr_eq(&cache.get(&shown, 1).unwrap().0, &second));
+        assert!(cache.complete().is_none());
+        shown[0].name = "different.pdf".into();
+        assert!(cache.get(&shown, 0).is_none());
+
+        let mut oversized = shown[0].clone();
+        oversized.size = MAX_TOTAL_BYTES + 1;
+        cache.remember(0, Arc::new(vec![(oversized, Vec::new())]));
+        assert!(cache.get(&shown, 0).is_none());
+        let all = Arc::new(vec![first[0].clone(), second[0].clone()]);
+        let complete = CachedFiles::Complete(all.clone());
+        assert!(Arc::ptr_eq(&complete.complete().unwrap(), &all));
+        assert_eq!(complete.get(&shown, 1).unwrap().1, 1);
     }
 
     #[test]

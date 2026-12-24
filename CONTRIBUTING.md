@@ -45,6 +45,8 @@ The interface tests rewrite `docs/screenshots`. Only commit the images you meant
 
 Run `cargo test --manifest-path src-tauri/Cargo.toml --lib selective_sync_transfer -- --nocapture` to compare selective sync with generated whole-message responses. The test counts structure and body FETCH response bytes for a pair of messages sharing a MIME layout, excluding the common folder and flags requests. It disconnects the in-memory server before checking SQLite search, message content and attachment metadata. The result depends on the fixture and does not measure latency or peak memory.
 
+Run `cargo test --manifest-path src-tauri/Cargo.toml --lib selective_attachment_transfer -- --nocapture` to compare opening an individual attachment with fetching the entire message. The in-memory IMAP fixture contains two identically named files. It verifies the selected bytes and counts all FETCH responses, including structure and MIME headers. Live latency depends on the server and the additional round trips.
+
 To compare embedded image transfers, run `cargo test --manifest-path src-tauri/Cargo.toml --lib selective_image_transfer -- --nocapture`. An in-memory IMAP server serves the same generated message through both paths. The test checks that the decoded images match and reports FETCH response bytes, excluding login and mailbox selection. It does not measure network latency or memory use.
 
 For the Windows app, run `npm run desktop:build` and then `npm run bench:desktop`. The desktop smoke test starts with an empty temporary profile, adds generated mail and reloads the inbox. Leave the window visible and untouched until it closes. The benchmark skips screenshots and removes its test profile on exit.

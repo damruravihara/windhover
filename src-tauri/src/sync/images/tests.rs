@@ -1,5 +1,5 @@
 use super::*;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use crate::sync::tests::scripted_session;
 
 const HEADER: &str =
     "Message-ID: <note@demo.test>\r\nContent-Type: multipart/mixed; boundary=outer\r\n\r\n";
@@ -36,46 +36,7 @@ async fn run(
     script: Vec<(&'static str, String)>,
     selective: bool,
 ) -> (AppResult<InlineImages>, usize) {
-    let (client, server) = tokio::io::duplex(64 * 1024);
-    let peer = tokio::spawn(async move {
-        let mut server = BufReader::new(server);
-        let mut transferred = 0;
-        let setup = [
-            ("LOGIN", String::new()),
-            (
-                "EXAMINE",
-                "* 1 EXISTS\r\n* OK [UIDVALIDITY 9] valid\r\n".into(),
-            ),
-        ];
-        for (expected, reply) in setup.into_iter().chain(script) {
-            let mut line = String::new();
-            server.read_line(&mut line).await.unwrap();
-            let (tag, command) = line.trim_end().split_once(' ').unwrap();
-            if expected.starts_with("UID") {
-                assert_eq!(command, expected);
-            } else {
-                assert!(command.starts_with(expected));
-            }
-            let end = format!("{tag} OK done\r\n");
-            if expected.starts_with("UID") {
-                transferred += reply.len() + end.len();
-            }
-            server.write_all(reply.as_bytes()).await.unwrap();
-            server.write_all(end.as_bytes()).await.unwrap();
-        }
-        transferred
-    });
-    let mut session = async_imap::Client::new(client)
-        .login("reader", "fixture")
-        .await
-        .unwrap();
-    let location = Location {
-        account_id: "demo".into(),
-        mailbox: "INBOX".into(),
-        uid: Some(7),
-        uid_validity: Some(9),
-        message_id: "<note@demo.test>".into(),
-    };
+    let (mut session, location, peer) = scripted_session(script).await;
     let ids = ["logo@demo.test".to_string(), "icon@demo.test".to_string()];
     let result = if selective {
         fetch_inline_images(&mut session, &location, &ids).await

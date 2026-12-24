@@ -38,6 +38,7 @@ export interface Attachment {
 export interface MessageSummary {
   id: string;
   accountId: string;
+  threadIds: string[];
   folder: string;
   fromName: string;
   fromEmail: string;

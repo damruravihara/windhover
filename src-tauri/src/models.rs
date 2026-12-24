@@ -52,6 +52,8 @@ pub struct Attachment {
 pub struct MessageSummary {
     pub id: String,
     pub account_id: String,
+    /// Bounded message identifiers for linking replies within this account.
+    pub thread_ids: Vec<String>,
     pub folder: String,
     pub from_name: String,
     pub from_email: String,

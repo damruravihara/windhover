@@ -1101,6 +1101,15 @@ kbd {
   height: 31px;
 }
 
+.conversation-mode {
+  margin-left: auto;
+}
+
+.conversation-mode[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
 .list-controls-row {
   display: flex;
   align-items: center;
@@ -1423,6 +1432,44 @@ kbd {
 .mail-foot-meta {
   color: var(--faint);
   font-size: 9.5px;
+}
+
+.conversation-toggle {
+  position: absolute;
+  top: 54px;
+  left: 11px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 41px;
+  min-height: 25px;
+  border-radius: 9px;
+  background: var(--chip-bg);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.conversation-toggle[data-unread="true"],
+.conversation-toggle:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.mail-row[data-nested="true"] {
+  margin-left: 22px;
+}
+
+.mail-row[data-nested="true"]::after {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: -2px;
+  bottom: 0;
+  width: 2px;
+  background: var(--line-strong);
 }
 
 .star-btn {

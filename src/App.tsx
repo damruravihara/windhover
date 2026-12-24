@@ -5,6 +5,7 @@ import { Sidebar } from "./components/Sidebar";
 import { SignInScreen } from "./components/SignInScreen";
 import { Titlebar } from "./components/Titlebar";
 import { Toasts } from "./components/Toasts";
+import { useConversations } from "./lib/conversations";
 import { useMailboxSync } from "./lib/useMailboxSync";
 import { viewTitle } from "./lib/folders";
 import { api, errorMessage, hasBackend } from "./lib/api";
@@ -213,6 +214,7 @@ export default function App() {
   const [detailRefresh, setDetailRefresh] = useState(0);
   const [query, setQuery] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
+  const conversations = useConversations(messages, selectedId, !searchTerm && view !== "drafts");
   const [theme, setTheme] = useState<ThemePreference>(() => {
     try {
       const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -692,7 +694,8 @@ export default function App() {
     if (!current || current.folder === destination) return;
     const moved: MessageSummary = { ...current, folder: destination };
     const staysVisible = messageVisibleAfterMove(moved, view, filter, searchTerm);
-    const index = messages.findIndex((message) => message.id === id);
+    const visible = conversations.rows;
+    const index = visible.findIndex((row) => row.message.id === id);
     const remaining = messages.filter((message) => message.id !== id);
 
     if (staysVisible) {
@@ -700,8 +703,8 @@ export default function App() {
     } else {
       setMessages(remaining);
       if (selectedIdRef.current === id) {
-        const nextIndex = Math.min(Math.max(index, 0), remaining.length - 1);
-        selectMessage(remaining[nextIndex]?.id ?? null);
+        const next = visible[index + 1] ?? visible[index - 1];
+        selectMessage(next?.message.id ?? null);
       }
     }
 
@@ -1032,11 +1035,11 @@ export default function App() {
   };
 
   const moveSelection = (direction: 1 | -1) => {
-    if (messages.length === 0) return;
-    const index = messages.findIndex((message) => message.id === selectedIdRef.current);
-    const base = index < 0 ? 0 : index;
-    const nextIndex = Math.min(messages.length - 1, Math.max(0, base + direction));
-    const next = messages[nextIndex];
+    const visible = conversations.rows;
+    if (!visible.length) return;
+    const index = visible.findIndex((row) => row.message.id === selectedIdRef.current);
+    const nextIndex = Math.min(visible.length - 1, Math.max(0, index + direction));
+    const next = visible[nextIndex].message;
     if (next && next.id !== selectedIdRef.current) {
       selectMessage(next.id);
       setMobileReader(true);
@@ -1215,6 +1218,7 @@ export default function App() {
 
           <div className={`mail-layout ${mobileReader ? "show-reader" : ""}`}>
             <MailList
+              conversations={conversations}
               messages={messages}
               listKey={listKey}
               account={activeAccount}

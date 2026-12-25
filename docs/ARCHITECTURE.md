@@ -37,6 +37,10 @@ The reader waits for the workspace to load before fetching a message body or mar
 
 ## Database
 
+Startup creates missing objects and applies upgrades in one transaction. It repairs the obsolete search deletion trigger before removing any demo messages, keeps the current trigger intact and resets only drafts left open. If an upgrade fails, SQLite rolls back the changes so the next start can retry.
+
+The one-time repair for previews containing CSS reads one matching message body at a time in row ID order. Each read finishes before the preview and search index are updated. The version marker commits with those updates.
+
 SQLite in WAL mode, with one connection behind a mutex. The lock is never held while waiting for the network: mail is downloaded and parsed first, then written in one transaction.
 
 | Table | Holds |

@@ -111,14 +111,12 @@ CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
     INSERT INTO message_fts(rowid, subject, sender_name, sender_email, body_text)
     VALUES (new.rowid, new.subject, new.from_name, new.from_email, new.body_text);
 END;
-
--- Replaces an earlier trigger that used the external-content 'delete' command,
--- which fails on this table.
-DROP TRIGGER IF EXISTS messages_ad;
-CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
-    DELETE FROM message_fts WHERE rowid = old.rowid;
-END;
 "#;
+
+// SQLite stores the trigger definition without the terminating semicolon.
+const DELETE_TRIGGER: &str = "CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+    DELETE FROM message_fts WHERE rowid = old.rowid;
+END";
 
 pub struct Database {
     conn: Connection,
@@ -187,7 +185,6 @@ impl Database {
              PRAGMA temp_store = MEMORY;
              PRAGMA foreign_keys = ON;",
         )?;
-        conn.execute_batch(SCHEMA)?;
 
         let db = Self { conn };
         db.migrate()?;
@@ -199,18 +196,33 @@ impl Database {
     }
 
     fn migrate(&self) -> AppResult<()> {
-        let has_auth: bool = self.conn.query_row(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute_batch(SCHEMA)?;
+        // Older builds used an incompatible FTS delete command. Repair it before
+        // removing demo mail, without changing the schema on every launch.
+        let current: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+             WHERE type = 'trigger' AND name = 'messages_ad' AND sql = ?1)",
+            [DELETE_TRIGGER],
+            |row| row.get(0),
+        )?;
+        if !current {
+            tx.execute_batch("DROP TRIGGER IF EXISTS messages_ad")?;
+            tx.execute_batch(DELETE_TRIGGER)?;
+        }
+
+        let has_auth: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('accounts') WHERE name = 'auth_kind')",
             [],
             |row| row.get(0),
         )?;
         if !has_auth {
-            self.conn.execute(
+            tx.execute(
                 "ALTER TABLE accounts ADD COLUMN auth_kind TEXT NOT NULL DEFAULT 'password'",
                 [],
             )?;
         }
-        let has_remote: bool = self.conn.query_row(
+        let has_remote: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages')
                            WHERE name = 'remote_mailbox')",
             [],
@@ -220,9 +232,8 @@ impl Database {
             // Mail synced before all folders were: it is in INBOX on the server.
             // Calling the server flags "off" pushes what was read, starred,
             // archived or trashed locally, and pulls everything else.
-            self.conn.execute_batch(
-                "BEGIN;
-                 ALTER TABLE messages ADD COLUMN remote_mailbox TEXT;
+            tx.execute_batch(
+                "ALTER TABLE messages ADD COLUMN remote_mailbox TEXT;
                  ALTER TABLE messages ADD COLUMN message_id TEXT;
                  ALTER TABLE messages ADD COLUMN server_folder TEXT;
                  ALTER TABLE messages ADD COLUMN server_read INTEGER;
@@ -230,27 +241,24 @@ impl Database {
                  UPDATE messages
                     SET remote_mailbox = 'INBOX', server_folder = 'inbox',
                         server_read = 0, server_starred = 0
-                  WHERE id LIKE 'imap:%' AND remote_uid IS NOT NULL;
-                 COMMIT;",
+                  WHERE id LIKE 'imap:%' AND remote_uid IS NOT NULL;",
             )?;
         }
-        let has_thread: bool = self.conn.query_row(
+        let has_thread: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name = 'refs')",
             [],
             |row| row.get(0),
         )?;
         if !has_thread {
-            self.conn.execute_batch(
-                "BEGIN;
-                 ALTER TABLE messages ADD COLUMN in_reply_to TEXT NOT NULL DEFAULT '';
+            tx.execute_batch(
+                "ALTER TABLE messages ADD COLUMN in_reply_to TEXT NOT NULL DEFAULT '';
                  ALTER TABLE messages ADD COLUMN reply_to_json TEXT NOT NULL DEFAULT '[]';
-                 ALTER TABLE messages ADD COLUMN refs TEXT NOT NULL DEFAULT '';
-                 COMMIT;",
+                 ALTER TABLE messages ADD COLUMN refs TEXT NOT NULL DEFAULT '';",
             )?;
         }
         // No composer survives a restart, so every draft may be uploaded again.
-        self.conn.execute("UPDATE drafts SET is_open = 0", [])?;
-        self.conn.execute_batch(
+        tx.execute("UPDATE drafts SET is_open = 0 WHERE is_open <> 0", [])?;
+        tx.execute_batch(
             "CREATE INDEX IF NOT EXISTS idx_messages_remote
                  ON messages(account_id, remote_mailbox, remote_uid);
              CREATE INDEX IF NOT EXISTS idx_messages_message_id
@@ -258,44 +266,47 @@ impl Database {
         )?;
         // Earlier previews seeded a demonstration mailbox. Remove it, messages
         // first so the search index triggers run for each of them.
-        self.conn.execute_batch(
-            "BEGIN;
-             DELETE FROM messages WHERE account_id IN (SELECT id FROM accounts WHERE is_demo = 1);
-             DELETE FROM accounts WHERE is_demo = 1;
-             COMMIT;",
+        tx.execute_batch(
+            "DELETE FROM messages WHERE account_id IN (SELECT id FROM accounts WHERE is_demo = 1);
+             DELETE FROM accounts WHERE is_demo = 1;",
         )?;
-        let version: i64 = self
-            .conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version < 1 {
-            self.rebuild_styled_previews()?;
+            Self::rebuild_styled_previews(&tx)?;
         }
+        tx.commit()?;
         Ok(())
     }
 
     /// Earlier builds put a message's CSS into its preview and search text.
-    fn rebuild_styled_previews(&self) -> AppResult<()> {
-        let tx = self.conn.unchecked_transaction()?;
-        let styled: Vec<(i64, String)> = tx
-            .prepare("SELECT rowid, body_html FROM messages WHERE body_html LIKE '%<style%'")?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<Result<_, _>>()?;
-        for (rowid, html) in styled {
+    fn rebuild_styled_previews(tx: &rusqlite::Transaction<'_>) -> AppResult<()> {
+        // Finish each read before updating the table. Keep only one body in
+        // memory, even when an entire mailbox needs new previews.
+        let mut next = tx.prepare(
+            "SELECT rowid, body_html FROM messages
+             WHERE rowid >= ?1 AND body_html LIKE '%<style%' ORDER BY rowid LIMIT 1",
+        )?;
+        let mut update =
+            tx.prepare("UPDATE messages SET snippet = ?2, body_text = ?3 WHERE rowid = ?1")?;
+        let mut index = tx.prepare("UPDATE message_fts SET body_text = ?2 WHERE rowid = ?1")?;
+        let mut start = Some(i64::MIN);
+        while let Some(first) = start {
+            let Some((rowid, html)) = next
+                .query_row([first], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })
+                .optional()?
+            else {
+                break;
+            };
+            start = rowid.checked_add(1);
             let text = strip_html_text(&html);
-            if text.is_empty() {
-                continue;
+            if !text.is_empty() {
+                update.execute(params![rowid, make_snippet(&text), text])?;
+                index.execute(params![rowid, text])?;
             }
-            tx.execute(
-                "UPDATE messages SET snippet = ?2, body_text = ?3 WHERE rowid = ?1",
-                rusqlite::params![rowid, make_snippet(&text), text],
-            )?;
-            tx.execute(
-                "UPDATE message_fts SET body_text = ?2 WHERE rowid = ?1",
-                rusqlite::params![rowid, text],
-            )?;
         }
         tx.execute_batch("PRAGMA user_version = 1")?;
-        tx.commit()?;
         Ok(())
     }
 
@@ -1415,6 +1426,66 @@ mod tests {
     }
 
     #[test]
+    fn current_mailbox_keeps_its_schema_and_closed_drafts() {
+        let (db, _) = fixture();
+        db.conn
+            .execute(
+                "INSERT INTO drafts(message_id, content, is_open) VALUES (?1, '', 0)",
+                [message_id(&db, 1)],
+            )
+            .unwrap();
+        let snapshot = || {
+            db.conn
+                .query_row(
+                    "SELECT schema_version, total_changes() FROM pragma_schema_version",
+                    [],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .unwrap()
+        };
+        let before = snapshot();
+        db.migrate().unwrap();
+        assert_eq!(snapshot(), before);
+    }
+
+    #[test]
+    fn failed_preview_upgrade_rolls_back_and_can_retry() {
+        let (db, _) = fixture();
+        db.conn
+            .execute_batch(
+                "PRAGMA user_version = 0;
+                 UPDATE messages SET body_html = '<style></style><p>Updated</p>';
+                 UPDATE messages SET body_html = '<style></style>' WHERE rowid = 2;
+                 CREATE TRIGGER fail_last BEFORE UPDATE OF snippet ON messages
+                 WHEN old.rowid = 3 BEGIN SELECT RAISE(ABORT, 'interrupted'); END;",
+            )
+            .unwrap();
+        let progress = || {
+            db.conn
+                .query_row(
+                    "SELECT user_version,
+                            (SELECT count(*) FROM messages WHERE snippet = 'Updated'),
+                            (SELECT count(*) FROM message_fts WHERE message_fts MATCH 'updated')
+                     FROM pragma_user_version",
+                    [],
+                    |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, i64>(2)?,
+                        ))
+                    },
+                )
+                .unwrap()
+        };
+        assert!(db.migrate().is_err());
+        assert_eq!(progress(), (0, 0, 0));
+        db.conn.execute_batch("DROP TRIGGER fail_last").unwrap();
+        db.migrate().unwrap();
+        assert_eq!(progress(), (1, 2, 2));
+    }
+
+    #[test]
     fn previews_holding_css_are_rebuilt_once() {
         let db = Database::open_in_memory().unwrap();
         db.conn
@@ -1453,6 +1524,15 @@ mod tests {
             let db = Database::open(&path).unwrap();
             let real = db.add_account(&account_input()).unwrap();
             let demo = db.add_account(&account_input()).unwrap();
+            // The obsolete trigger must be repaired before removing the demo account.
+            db.conn
+                .execute_batch(
+                    "DROP TRIGGER messages_ad;
+                     CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+                         INSERT INTO message_fts(message_fts, rowid) VALUES ('delete', old.rowid);
+                     END;",
+                )
+                .unwrap();
             // Recreate the earlier schema: no auth_kind, one seeded account.
             db.conn
                 .execute("ALTER TABLE accounts DROP COLUMN auth_kind", [])

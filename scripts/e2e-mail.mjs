@@ -42,6 +42,24 @@ const pass = (message) => {
   console.log(`PASS ${String(step).padStart(2, "0")}  ${message}`);
 };
 
+// If the reader cannot load, leave unread mail untouched until retry succeeds.
+const startup = await openApp();
+await startup.route("**/assets/MailWorkspace-*.js", (route) => route.abort());
+await startup.goto(baseUrl, { waitUntil: "networkidle" });
+await startup.getByRole("alert").filter({ hasText: "could not load this screen" }).waitFor();
+const firstUnread = () => startup.evaluate(() =>
+  !JSON.parse(localStorage.getItem("windhover.mock.v1")).messages.find((message) => message.id === "demo-001").isRead,
+);
+assert.equal(await firstUnread(), true);
+await startup.unroute("**/assets/MailWorkspace-*.js");
+await startup.getByRole("button", { name: "Try again" }).click();
+await ready(startup);
+await startup.waitForFunction(() =>
+  JSON.parse(localStorage.getItem("windhover.mock.v1")).messages.find((message) => message.id === "demo-001").isRead,
+);
+await startup.context().close();
+pass("failed workspace loads preserve unread mail and allow retry");
+
 const threads = await openApp();
 await threads.goto(baseUrl, { waitUntil: "networkidle" });
 await ready(threads);

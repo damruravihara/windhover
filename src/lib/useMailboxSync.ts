@@ -107,6 +107,8 @@ export function useMailboxSync(
     for (const id of boxes.keys()) {
       if (!accounts.some((account) => account.id === id)) boxes.delete(id);
     }
+    if (!accounts.length) return;
+    setOffline(!navigator.onLine);
     for (const account of accounts) {
       if (boxes.has(account.id)) continue;
       boxes.set(account.id, {

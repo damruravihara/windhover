@@ -64,7 +64,15 @@ const pass = (message) => {
   console.log(`PASS ${String(step).padStart(2, "0")}  ${message}`);
 };
 
+const loadedChunk = (name) => page.evaluate((chunk) =>
+  performance.getEntriesByType("resource").some((entry) =>
+    new URL(entry.name).pathname.includes("/assets/" + chunk + "-"),
+  ), name);
+
 await resetDemo();
+assert.equal(await loadedChunk("MailWorkspace"), true);
+assert.equal(await loadedChunk("SignInScreen"), false);
+assert.equal(await loadedChunk("ConnectMailbox"), false);
 
 // 1. Initial state and visual capture.
 assert.equal(await page.locator(".list-title").textContent(), "Inbox");
@@ -649,6 +657,10 @@ await empty();
 await page.reload({ waitUntil: "networkidle" });
 await page.getByRole("heading", { name: "Sign in to Windhover" }).waitFor();
 assert.equal(await page.locator(".sidebar").count(), 0);
+assert.equal(await loadedChunk("SignInScreen"), true);
+assert.equal(await loadedChunk("MailWorkspace"), false);
+assert.equal(await loadedChunk("GlassLayer"), false);
+assert.equal(await page.evaluate(() => window.windhoverTest.syncs.length), 0);
 await page.keyboard.press("c");
 assert.equal(await page.locator(".compose-sheet").count(), 0);
 await shot("18-sign-in");

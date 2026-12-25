@@ -1,4 +1,3 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isDesktop } from "./api";
 
 export async function performWindowAction(
@@ -7,6 +6,7 @@ export async function performWindowAction(
   if (!isDesktop) {
     return false;
   }
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
   const appWindow = getCurrentWindow();
   if (action === "minimize") {
     await appWindow.minimize();

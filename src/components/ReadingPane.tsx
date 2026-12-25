@@ -135,8 +135,26 @@ function EmptyReader({ onCompose }: { onCompose: () => void }) {
   );
 }
 
-export function ReadingPane({
-  loading,
+export function ReadingPane({ loading, detail, onCompose, ...actions }: ReadingPaneProps) {
+  return (
+    <main className="reader" aria-label="Message">
+      <GlassLayer />
+      {detail ? (
+        <MessageContent key={detail.id} detail={detail} {...actions} />
+      ) : loading ? (
+        <ReaderSkeleton />
+      ) : (
+        <EmptyReader onCompose={onCompose} />
+      )}
+    </main>
+  );
+}
+
+type MessageContentProps = Omit<ReadingPaneProps, "loading" | "onCompose" | "detail"> & {
+  detail: MessageDetail;
+};
+
+function MessageContent({
   detail,
   account,
   onReply,
@@ -147,34 +165,15 @@ export function ReadingPane({
   onMove,
   onChooseFolder,
   onMailto,
-  onCompose,
   onToast,
-}: ReadingPaneProps) {
+}: MessageContentProps) {
   const [allowImages, setAllowImages] = useState(false);
   const [embedded, setEmbedded] = useState<Map<string, string>>();
   const [loadingImages, setLoadingImages] = useState(false);
   const sanitized = useMemo(
-    () => sanitizeEmail(detail?.bodyHtml ?? "", allowImages, embedded),
-    [detail?.bodyHtml, allowImages, embedded],
+    () => sanitizeEmail(detail.bodyHtml ?? "", allowImages, embedded),
+    [detail.bodyHtml, allowImages, embedded],
   );
-
-  if (loading && !detail) {
-    return (
-      <main className="reader" aria-label="Message">
-        <GlassLayer />
-        <ReaderSkeleton />
-      </main>
-    );
-  }
-
-  if (!detail) {
-    return (
-      <main className="reader" aria-label="Message">
-        <GlassLayer />
-        <EmptyReader onCompose={onCompose} />
-      </main>
-    );
-  }
 
   const isDraft = detail.folder === "drafts";
   const senderIsMe =
@@ -198,8 +197,7 @@ export function ReadingPane({
   };
 
   return (
-    <main className="reader" aria-label="Message">
-      <GlassLayer />
+    <>
       <div className="reader-toolbar">
         <GlassLayer />
         <div className="toolbar-group">
@@ -300,7 +298,7 @@ export function ReadingPane({
         </div>
       </div>
 
-      <div className="reader-scroll" key={detail.id}>
+      <div className="reader-scroll">
         <article className="message-paper">
           <header className="message-header">
             <div className="message-labels">
@@ -450,7 +448,7 @@ export function ReadingPane({
           </button>
         </article>
       </div>
-    </main>
+    </>
   );
 }
 

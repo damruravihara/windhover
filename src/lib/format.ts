@@ -7,6 +7,14 @@ function startOfDay(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 }
 
+// Keep the formatters across list renders while relative labels update.
+const listTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+const listWeekday = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+const listDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const listDateWithYear = new Intl.DateTimeFormat("en-US", {
+  month: "short", day: "numeric", year: "numeric",
+});
+
 export function formatListTime(timestamp: number, now = new Date()): string {
   const date = new Date(timestamp);
   const today = startOfDay(now);
@@ -17,25 +25,18 @@ export function formatListTime(timestamp: number, now = new Date()): string {
     if (minutes < 60) {
       return `${minutes}m`;
     }
-    return date.toLocaleTimeString("en-US", {
-      hour: "numeric",
-      minute: "2-digit",
-    });
+    return listTime.format(date);
   }
   if (today - messageDay === DAY) {
     return "Yesterday";
   }
   if (today - messageDay < 7 * DAY && today - messageDay > 0) {
-    return date.toLocaleDateString("en-US", { weekday: "short" });
+    return listWeekday.format(date);
   }
   if (date.getFullYear() !== now.getFullYear()) {
-    return date.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
+    return listDateWithYear.format(date);
   }
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return listDate.format(date);
 }
 
 export function formatFullDate(timestamp: number): string {

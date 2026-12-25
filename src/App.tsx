@@ -1,10 +1,4 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { MailList } from "./components/MailList";
-import { ReadingPane } from "./components/ReadingPane";
-import { Sidebar } from "./components/Sidebar";
-import { SignInScreen } from "./components/SignInScreen";
-import { Titlebar } from "./components/Titlebar";
-import { Toasts } from "./components/Toasts";
 import { useConversations } from "./lib/conversations";
 import { useMailboxSync } from "./lib/useMailboxSync";
 import { viewTitle } from "./lib/folders";
@@ -50,8 +44,11 @@ import type {
   ToastMessage,
 } from "./types";
 
-// The reading workspace is the critical path. Overlays load on first use so
-// their code and icons do not sit in front of the first paint.
+type Screen = typeof import("./components/MailWorkspace") | typeof import("./components/SignInScreen");
+
+const SignInToasts = lazy(() =>
+  import("./components/Toasts").then((module) => ({ default: module.Toasts })),
+);
 const ComposeSheet = lazy(() =>
   import("./components/ComposeSheet").then((module) => ({ default: module.ComposeSheet })),
 );
@@ -201,6 +198,8 @@ export default function App() {
   const [messages, setMessages] = useState<MessageSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<MessageDetail | null>(null);
+  const [screen, setScreen] = useState<Screen | null>(null);
+  const [screenFailed, setScreenFailed] = useState(false);
   const [loadingBoot, setLoadingBoot] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(false);
@@ -391,6 +390,20 @@ export default function App() {
     };
   }, []);
 
+  // Load only the chosen screen, in parallel with the local list and counts.
+  // Commit it as soon as the import resolves, without a Suspense fallback delay.
+  const needsSignIn = !bootError && accounts.length === 0;
+  useEffect(() => {
+    if (loadingBoot) return;
+    let active = true;
+    const next = needsSignIn ? import("./components/SignInScreen") : import("./components/MailWorkspace");
+    next.then(
+      (module) => { if (active) setScreen(module); },
+      () => { if (active) setScreenFailed(true); },
+    );
+    return () => { active = false; };
+  }, [loadingBoot, needsSignIn]);
+
   // Apply appearance and color-theme tokens before paint so switching themes
   // never flashes the previous palette.
   useLayoutEffect(() => {
@@ -553,8 +566,10 @@ export default function App() {
     };
   }, [activeAccountId, view, filter, searchTerm, listRefresh]);
 
-  // Load the full body only for the selected message, and mark it read.
+  // A delayed or failed workspace import must never mark unseen mail read.
+  const readerReady = !needsSignIn && screen !== null && "ReadingPane" in screen;
   useEffect(() => {
+    if (!readerReady) return;
     if (!selectedId) {
       setLoadingDetail(false);
       return;
@@ -590,7 +605,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, activeAccountId, detailRefresh]);
+  }, [readerReady, selectedId, activeAccountId, detailRefresh]);
 
   const handleViewChange = (nextView: string) => {
     setView(nextView);
@@ -1048,8 +1063,8 @@ export default function App() {
 
   // Keyboard shortcuts are re-bound each render so they always see fresh state.
   useEffect(() => {
+    if (!readerReady || !accounts.length || moveId) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (accounts.length === 0 || moveId) return;
       const target = event.target as HTMLElement | null;
       const editable =
         !!target &&
@@ -1146,7 +1161,20 @@ export default function App() {
 
   const toggleTheme = () => setTheme(resolvedTheme === "dark" ? "light" : "dark");
 
-  if (!loadingBoot && !bootError && accounts.length === 0) {
+  if (screenFailed) {
+    return (
+      <div className="fatal-banner" role="alert">
+        Windhover could not load this screen.
+        <button type="button" onClick={() => window.location.reload()}>Try again</button>
+      </div>
+    );
+  }
+  if (!screen || needsSignIn !== ("SignInScreen" in screen)) {
+    return <div className="app" aria-busy="true" aria-label="Opening Windhover" />;
+  }
+
+  if ("SignInScreen" in screen) {
+    const { SignInScreen } = screen;
     return (
       <LiquidGlassContext.Provider value={themeId === "liquid-glass"}>
         <div className="app signin-app" data-theme={resolvedTheme}>
@@ -1157,12 +1185,17 @@ export default function App() {
             onWindowAction={handleWindowAction}
             onAdded={handleAccountAdded}
           />
-          <Toasts toasts={toasts} onDismiss={dismissToast} />
+          {toasts.length > 0 && (
+            <Suspense fallback={null}>
+              <SignInToasts toasts={toasts} onDismiss={dismissToast} />
+            </Suspense>
+          )}
         </div>
       </LiquidGlassContext.Provider>
     );
   }
 
+  const { Sidebar, Titlebar, MailList, ReadingPane, Toasts } = screen;
   return (
     <LiquidGlassContext.Provider value={themeId === "liquid-glass"}>
       <div
@@ -1227,7 +1260,7 @@ export default function App() {
               filter={filter}
               query={query}
               searchTerm={searchTerm}
-              loading={loadingList || loadingBoot}
+              loading={loadingList}
               moreCached={moreCached}
               historyEnd={historyEnd}
               loadingOlder={loadingOlder}
@@ -1242,7 +1275,7 @@ export default function App() {
             />
             <ReadingPane
               key={detail?.id ?? "empty"}
-              loading={loadingDetail || loadingBoot}
+              loading={loadingDetail}
               detail={detail}
               account={activeAccount}
               onReply={(mode) => void openReply(mode)}

@@ -201,6 +201,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen | null>(null);
   const [screenFailed, setScreenFailed] = useState(false);
   const [loadingBoot, setLoadingBoot] = useState(true);
+  const [openingInbox, setOpeningInbox] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(false);
   const [listKey, setListKey] = useState("");
@@ -391,7 +392,6 @@ export default function App() {
   }, []);
 
   // Load only the chosen screen, in parallel with the local list and counts.
-  // Commit it as soon as the import resolves, without a Suspense fallback delay.
   const needsSignIn = !bootError && accounts.length === 0;
   useEffect(() => {
     if (loadingBoot) return;
@@ -428,11 +428,6 @@ export default function App() {
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
   }, []);
-
-  // Sidebar counts follow the active account.
-  useEffect(() => {
-    if (activeAccountId) void refreshCounts(activeAccountId);
-  }, [activeAccountId]);
 
   // Debounce direct search so each keystroke does not hit the FTS index.
   useEffect(() => {
@@ -606,6 +601,25 @@ export default function App() {
       cancelled = true;
     };
   }, [readerReady, selectedId, activeAccountId, detailRefresh]);
+
+  // Queue the first body before sidebar counts on the shared SQLite connection.
+  const deferCounts = openingInbox && (!readerReady || loadingList);
+  useEffect(() => {
+    if (activeAccountId && !deferCounts) void refreshCounts(activeAccountId);
+  }, [activeAccountId, deferCounts]);
+
+  // Skip a placeholder render for fast local reads. One timeout spans both
+  // requests so slow storage can't keep the controls off screen.
+  const waitingForInbox = openingInbox && readerReady && !detail && (loadingList || loadingDetail);
+  useEffect(() => {
+    if (!screen || !openingInbox) return;
+    if (!waitingForInbox) {
+      setOpeningInbox(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setOpeningInbox(false), 100);
+    return () => window.clearTimeout(timer);
+  }, [screen, openingInbox, waitingForInbox]);
 
   const handleViewChange = (nextView: string) => {
     setView(nextView);
@@ -1063,7 +1077,7 @@ export default function App() {
 
   // Keyboard shortcuts are re-bound each render so they always see fresh state.
   useEffect(() => {
-    if (!readerReady || !accounts.length || moveId) return;
+    if (!readerReady || waitingForInbox || !accounts.length || moveId) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const editable =
@@ -1169,7 +1183,7 @@ export default function App() {
       </div>
     );
   }
-  if (!screen || needsSignIn !== ("SignInScreen" in screen)) {
+  if (!screen || waitingForInbox || needsSignIn !== ("SignInScreen" in screen)) {
     return <div className="app" aria-busy="true" aria-label="Opening Windhover" />;
   }
 

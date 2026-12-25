@@ -81,6 +81,7 @@ interface TestHooks {
   syncs: { accountId: string; inboxOnly: boolean }[];
   syncProblems: Record<string, "connection" | "signin" | "pending" | "interrupted">;
   holdSync?: Promise<void>;
+  holdMessage?: Promise<void>;
   holdFiles?: Promise<void>;
   incoming: { subject: string; fromName: string }[];
   failFiles: boolean;
@@ -334,6 +335,7 @@ export async function searchMessages(request: SearchRequest): Promise<MessageSum
 }
 
 export async function getMessage(id: string): Promise<MessageDetail> {
+  if (hooks.holdMessage) await hooks.holdMessage;
   const message = loadState().messages.find((entry) => entry.id === id);
   if (!message) {
     throw new Error("That message is no longer available.");

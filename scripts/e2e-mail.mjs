@@ -60,6 +60,40 @@ await startup.waitForFunction(() =>
 await startup.context().close();
 pass("failed workspace loads preserve unread mail and allow retry");
 
+// A slow initial read must not trap the user or override a later selection.
+const slow = await openApp();
+await slow.route("**/assets/MailWorkspace-*.js", async (route) => {
+  await slow.evaluate(() => {
+    window.windhoverTest.holdMessage = new Promise((resolve) => { window.releaseMessage = resolve; });
+  });
+  await route.continue();
+});
+await slow.goto(baseUrl);
+await slow.getByLabel("Opening message").waitFor();
+await slow.evaluate(() => { delete window.windhoverTest.holdMessage; });
+await slow.locator('[data-message-id="demo-002"] .mail-open').click();
+const nextHeading = slow.getByRole("heading", { name: "One small thing before we lock the brief" });
+await nextHeading.waitFor();
+await slow.evaluate(() => window.releaseMessage());
+await slow.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+assert.equal(await nextHeading.isVisible(), true);
+assert.equal(await slow.locator('[data-message-id="demo-001"].is-unread').count(), 1);
+pass("a slow first message leaves the inbox usable and stays unread when skipped");
+
+await slow.unroute("**/assets/MailWorkspace-*.js");
+await slow.evaluate(() => {
+  const state = JSON.parse(localStorage.getItem("windhover.mock.v1"));
+  const first = state.messages.find((message) => message.id === "demo-001");
+  state.messages = [{ ...first, folder: "folder:Projects", isRead: false }];
+  localStorage.setItem("windhover.mock.v1", JSON.stringify(state));
+});
+await slow.reload();
+await slow.getByRole("heading", { name: "A quiet inbox" }).waitFor();
+await slow.locator('.nav-item[title="Projects"] .nav-count').filter({ hasText: "1" }).waitFor();
+assert.equal(await slow.locator(".message-header").count(), 0);
+await slow.context().close();
+pass("an empty inbox still loads custom folders and unread counts");
+
 const threads = await openApp();
 await threads.goto(baseUrl, { waitUntil: "networkidle" });
 await ready(threads);

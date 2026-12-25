@@ -1274,7 +1274,6 @@ export default function App() {
               onCompose={() => openComposeNew()}
             />
             <ReadingPane
-              key={detail?.id ?? "empty"}
               loading={loadingDetail}
               detail={detail}
               account={activeAccount}

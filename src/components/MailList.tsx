@@ -11,7 +11,7 @@ import {
 } from "@phosphor-icons/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { SegmentedControl } from "glisse";
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import {
   displaySender,
   formatListTime,
@@ -195,6 +195,11 @@ export function MailList({
   onCompose,
 }: MailListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
+  // Rows can reuse their markup while clicks still use the latest mailbox state.
+  const actions = useRef({ onSelect, onToggleStar, onToggleGroup: conversations.toggleGroup });
+  useLayoutEffect(() => {
+    actions.current = { onSelect, onToggleStar, onToggleGroup: conversations.toggleGroup };
+  });
   const searching = searchTerm.trim().length > 0;
   const liquidGlass = useLiquidGlass();
   const setFilterTabsRef = useLiquidTabs<HTMLDivElement>(
@@ -356,12 +361,11 @@ export function MailList({
                     </div>
                   ) : (
                     <MessageRow
-                      item={row.item}
-                      onToggleGroup={conversations.toggleGroup}
+                      {...row.item}
+                      time={formatListTime(row.item.message.timestamp)}
+                      actions={actions}
                       account={account}
                       selected={row.item.message.id === selectedId}
-                      onSelect={onSelect}
-                      onToggleStar={onToggleStar}
                     />
                   )}
                 </div>
@@ -385,22 +389,25 @@ export function MailList({
   );
 }
 
-function MessageRow({
-  item,
-  onToggleGroup,
+type RowActions = Pick<MailListProps, "onSelect" | "onToggleStar"> & {
+  onToggleGroup: MailListProps["conversations"]["toggleGroup"];
+};
+
+const MessageRow = memo(function MessageRow({
+  message,
+  members,
+  expanded,
+  nested,
   account,
   selected,
-  onSelect,
-  onToggleStar,
-}: {
-  item: ConversationRow;
-  onToggleGroup: (members: MessageSummary[]) => void;
+  actions,
+  time,
+}: ConversationRow & {
   account: Account | null;
   selected: boolean;
-  onSelect: (id: string) => void;
-  onToggleStar: (id: string) => void;
+  actions: RefObject<RowActions>;
+  time: string;
 }) {
-  const { message, members, expanded, nested } = item;
   const unread = members?.filter((entry) => !entry.isRead).length ?? 0;
   const sender = displaySender(message, account);
   const senderKind =
@@ -427,7 +434,7 @@ function MessageRow({
           aria-label={`${expanded ? "Collapse" : "Expand"} conversation, ${members.length} messages, ${unread} unread`}
           title={`${members.length} messages · ${unread} unread`}
           data-unread={unread > 0}
-          onClick={() => onToggleGroup(members)}
+          onClick={() => actions.current.onToggleGroup(members)}
         >
           {expanded ? <CaretDown size={12} /> : <CaretRight size={12} />}
           {members.length}
@@ -436,7 +443,7 @@ function MessageRow({
       <button
         type="button"
         className="mail-open"
-        onClick={() => onSelect(message.id)}
+        onClick={() => actions.current.onSelect(message.id)}
         aria-label={`${message.isRead ? "" : "Unread. "}${sender}. ${message.subject}`}
         aria-current={selected ? "true" : undefined}
       >
@@ -449,7 +456,7 @@ function MessageRow({
               {sender}
             </span>
             <time className="mail-time" dateTime={new Date(message.timestamp).toISOString()}>
-              {formatListTime(message.timestamp)}
+              {time}
             </time>
           </span>
           <span className="mail-subject">
@@ -481,7 +488,7 @@ function MessageRow({
       <button
         type="button"
         className={`star-btn ${message.isStarred ? "is-starred" : ""}`}
-        onClick={() => onToggleStar(message.id)}
+        onClick={() => actions.current.onToggleStar(message.id)}
         aria-label={message.isStarred ? "Unstar message" : "Star message"}
         aria-pressed={message.isStarred}
         title={message.isStarred ? "Unstar" : "Star"}
@@ -490,4 +497,4 @@ function MessageRow({
       </button>
     </div>
   );
-}
+});

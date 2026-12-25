@@ -41,6 +41,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
+# Use the same WebView2 bindings as Tauri's controller.
+webview2-com = "0.39.1"
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 # New-mail notifications. Both crates are already used by Tauri.
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

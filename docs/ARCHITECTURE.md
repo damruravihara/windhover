@@ -29,6 +29,12 @@ The interface checks local accounts before importing a screen. A new profile loa
 
 The reader waits for the workspace to load before fetching a message body or marking it read. If a screen fails to load, the user can retry. Mailbox timers and keyboard shortcuts stay inactive during sign-in. Window actions load on first use. The mailbox includes toast notifications so that the first offline action can show feedback immediately.
 
+## Minimizing on Windows
+
+When the main window is minimized, `webview.rs` hides its child WebView and requests [WebView2's low memory target](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19). Restoring the window shows the same WebView and requests normal memory use. The runtime decides how much memory to release. Older runtimes that lack the target setting still hide and show the view.
+
+Windhover keeps the page loaded so the selected message, unsent edits and sync schedule survive. The desktop benchmark checks the native child window because automation can keep the page reporting itself as visible.
+
 ## Where data lives
 
 - **Mail and settings:** `%APPDATA%\desktop.windhover.mail\windhover.db`. With `WINDHOVER_DATA_DIR` set, the database and the WebView2 profile go to that folder instead.

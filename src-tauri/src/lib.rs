@@ -12,6 +12,8 @@ pub mod secrets;
 mod single;
 pub mod sync;
 pub mod text;
+#[cfg(windows)]
+mod webview;
 
 mod commands;
 
@@ -65,7 +67,11 @@ pub fn run() {
         return;
     }
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = webview::manage_memory(builder);
+
+    builder
         .setup(move |app| {
             let app_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_dir)?;

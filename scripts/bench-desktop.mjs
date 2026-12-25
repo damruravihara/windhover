@@ -16,12 +16,21 @@ function measureIdle(pid, minimized = false) {
       [System.Runtime.InteropServices.DllImport("user32.dll")]
       public static extern bool IsIconic(System.IntPtr handle);
       [System.Runtime.InteropServices.DllImport("user32.dll")]
+      public static extern bool IsWindowVisible(System.IntPtr handle);
+      [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+      public static extern System.IntPtr FindWindowEx(System.IntPtr parent, System.IntPtr after, string name, string title);
+      [System.Runtime.InteropServices.DllImport("user32.dll")]
       public static extern bool ShowWindowAsync(System.IntPtr handle, int command);
 '@
     $minimized = $env:WINDHOVER_MINIMIZED -eq "1"
+    # CDP focus emulation can keep document.hidden false while the child is hidden.
+    $child = [Windhover.BenchWindow]::FindWindowEx($window, [IntPtr]::Zero, "WRY_WEBVIEW", $null)
     function Assert-WindowState {
       if ($window -eq [IntPtr]::Zero -or [Windhover.BenchWindow]::IsIconic($window) -ne $minimized) {
         throw "Window state changed. Leave Windhover untouched during the benchmark."
+      }
+      if ($child -eq [IntPtr]::Zero -or [Windhover.BenchWindow]::IsWindowVisible($child) -eq $minimized) {
+        throw "The native WebView visibility did not follow the window."
       }
     }
     Assert-WindowState
@@ -43,7 +52,14 @@ function measureIdle(pid, minimized = false) {
     $after = (Get-Process -Id $ids | Measure-Object CPU -Sum).Sum
     $capacity = $watch.Elapsed.TotalSeconds * [Environment]::ProcessorCount
     Assert-WindowState
-    if ($minimized) { [void][Windhover.BenchWindow]::ShowWindowAsync($window, 9) }
+    if ($minimized) {
+      [void][Windhover.BenchWindow]::ShowWindowAsync($window, 9)
+      $restore = [Diagnostics.Stopwatch]::StartNew()
+      while ([Windhover.BenchWindow]::IsIconic($window) -or ![Windhover.BenchWindow]::IsWindowVisible($child)) {
+        if ($restore.Elapsed.TotalSeconds -gt 10) { throw "The WebView did not return after restore." }
+        Start-Sleep -Milliseconds 10
+      }
+    }
     [pscustomobject]@{
       processes = $ids.Count
       idleCpuPercent = [Math]::Round(100 * ($after - $before) / $capacity, 3)
@@ -71,10 +87,14 @@ export async function benchDesktop(page, pid, dataDir, freshProfileSignInMs) {
   await page.waitForTimeout(9000);
   const idle = measureIdle(pid);
   // Compare the same inbox before any search or message navigation.
+  const heading = await page.locator(".message-header h1").textContent();
   await page.getByRole("button", { name: "Minimize window" }).click();
   await page.waitForTimeout(9000);
   const minimized = measureIdle(pid, true);
   await page.waitForFunction(() => !document.hidden);
+  if ((await page.locator(".message-header h1").textContent()) !== heading) {
+    throw new Error("The selected message changed while minimized.");
+  }
 
   const open = [];
   for (let i = 2; i <= 16; i++) {
@@ -110,6 +130,7 @@ export async function benchDesktop(page, pid, dataDir, freshProfileSignInMs) {
     theme: await page.locator("html").getAttribute("data-theme-id"),
     ...idle,
     inboxReloadMs,
+    firstOpenAfterRestoreMs: Math.round(open[0]),
     medianClickToHeadingMs: median(open),
     medianSearchToRowMs: median(search),
   });

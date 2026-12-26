@@ -8,6 +8,8 @@ const limits = {
     privateWorkingSetMiB: 650,
     minimizedPrivateWorkingSetMiB: 650,
     minimizedIdlePrivateWorkingSetMiB: 650,
+    detachedMinimizedIdlePrivateWorkingSetMiB: 650,
+    detachedMinimizedIdleCpuPercent: 3,
     idleCpuPercent: 3,
     minimizedIdleCpuPercent: 3,
     medianClickToHeadingMs: 500,
@@ -19,6 +21,13 @@ const limits = {
     attachmentRetainedMiB: 24,
   },
 };
+
+// Baselines from before each additional sampling phase lack these fields.
+const laterMeasurements = new Set([
+  "minimizedIdlePrivateWorkingSetMiB",
+  "detachedMinimizedIdlePrivateWorkingSetMiB",
+  "detachedMinimizedIdleCpuPercent",
+]);
 
 export function checkReport(report, baseline) {
   const budgets = limits[report.suite];
@@ -34,8 +43,7 @@ export function checkReport(report, baseline) {
     const minimum = key.endsWith("Percent") || key === "attachmentRetainedMiB" ? 0 : Number.EPSILON;
     if (!Number.isFinite(value) || value < minimum) throw new Error("Invalid measurement for " + key);
     let limit = ceiling;
-    // Older reports only sampled memory at the start of minimized idle.
-    if (baseline && (key !== "minimizedIdlePrivateWorkingSetMiB" || Object.hasOwn(baseline, key))) {
+    if (baseline && (!laterMeasurements.has(key) || Object.hasOwn(baseline, key))) {
       const previous = baseline[key];
       if (!Number.isFinite(previous) || previous < minimum) throw new Error("Invalid baseline for " + key);
       const allowance = key.endsWith("Percent") ? 0.25 : key.endsWith("MiB") ? 12 : 50;

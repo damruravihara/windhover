@@ -103,9 +103,11 @@ Port 465 uses TLS from the start, and every other port requires STARTTLS. Replie
 
 ## Conversations
 
+List, search and flag updates return a recipient label and an attachment flag. The label uses the first recipient's name or email for messages sent by the account. Only message details include the full recipient list and attachment metadata, so merging an updated row into the reader preserves every address for Reply All and forwarding. The stored message is unchanged.
+
 Message summaries carry a limited set of identifiers from the stored `Message-ID`, `In-Reply-To` and `References` headers. Long chains retain the root and recent links. Synthetic IDs are excluded. The interface links messages that share an identifier within the same account, including indirect replies and siblings with a missing parent. The subject never determines membership.
 
-Grouping runs on the loaded summaries in the current view, so expanding a conversation requires no body fetch or mailbox scan. The newest message determines position and date grouping. Keyboard navigation follows visible rows. Read, star and move operations still target individual messages. Search results and drafts stay flat. The grouping preference is stored in the WebView2 profile.
+When none of the loaded messages share identifiers, the list skips allocating conversation groups and reuses its rows across selection changes. Grouping runs on the loaded summaries in the current view, so expanding a conversation requires no body fetch or mailbox scan. The newest message determines position and date grouping. Keyboard navigation follows visible rows. Read, star and move operations still target individual messages. Search results and drafts stay flat. The grouping preference is stored in the WebView2 profile.
 
 ## Showing a message
 

@@ -212,6 +212,7 @@ function persist(): void {
 
 function toSummary(message: RuntimeMessage): MessageSummary {
   const {
+    to,
     cc: _cc,
     bcc: _bcc,
     bodyHtml: _bodyHtml,
@@ -222,6 +223,7 @@ function toSummary(message: RuntimeMessage): MessageSummary {
   } = message;
   return {
     ...summary,
+    recipientLabel: to[0]?.name || to[0]?.email || "",
     threadIds: message.threadIds ?? [`<${message.id}@mail.test>`],
     hasAttachments: attachments.length > 0,
   };
@@ -230,6 +232,7 @@ function toSummary(message: RuntimeMessage): MessageSummary {
 function toDetail(message: RuntimeMessage): MessageDetail {
   return {
     ...toSummary(message),
+    to: message.to,
     cc: message.cc,
     bcc: message.bcc,
     bodyHtml: message.bodyHtml,

@@ -104,7 +104,7 @@ export function initials(name: string): string {
 
 export function displaySender(message: MessageSummary, account?: Account | null): string {
   if (account && message.fromEmail.toLowerCase() === account.email.toLowerCase()) {
-    return message.to[0]?.name || message.to[0]?.email || "No recipient";
+    return message.recipientLabel || "No recipient";
   }
   return message.fromName || message.fromEmail || "Unknown sender";
 }

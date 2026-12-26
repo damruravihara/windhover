@@ -274,7 +274,7 @@ impl Database {
                 .join(", ")
         };
         Ok(DraftContent {
-            to: list(&detail.summary.to),
+            to: list(&detail.to),
             cc: list(&detail.cc),
             bcc: list(&detail.bcc),
             subject: match detail.summary.subject.as_str() {

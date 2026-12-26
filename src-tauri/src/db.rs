@@ -14,11 +14,17 @@ pub use drafts::{message_id_list, DraftUpload, Location, Removal, Thread};
 
 const VALID_FOLDERS: [&str; 6] = ["inbox", "sent", "drafts", "archive", "junk", "trash"];
 
-const SUMMARY_COLS: &str = "m.id, m.account_id, m.folder, m.from_name, m.from_email, m.to_json, \
+const SUMMARY_COLS: &str = "m.id, m.account_id, m.folder, m.from_name, m.from_email, \
     m.subject, m.snippet, m.timestamp, m.is_read, m.is_starred, \
     COALESCE((SELECT json_group_array(label) FROM (SELECT label FROM message_labels ml \
     WHERE ml.message_rowid = m.rowid ORDER BY label)), '[]') AS labels_json, \
-    m.attachments_json, m.accent, COALESCE(m.message_id, ''), m.in_reply_to, m.refs";
+    m.accent, COALESCE(m.message_id, ''), m.in_reply_to, m.refs";
+
+// Keep recipient and attachment arrays out of list and search results.
+// Older malformed metadata should not prevent the rest of a page loading.
+const LIST_METADATA: &str = "CASE WHEN json_valid(m.to_json) THEN \
+    COALESCE(NULLIF(json_extract(m.to_json, '$[0].name'), ''), json_extract(m.to_json, '$[0].email')) END, \
+    CASE WHEN json_valid(m.attachments_json) THEN json_array_length(m.attachments_json) > 0 ELSE 0 END";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS accounts (
@@ -444,7 +450,7 @@ impl Database {
         let limit = request.limit.unwrap_or(200).clamp(1, 500) as i64;
         let offset = request.offset.unwrap_or(0) as i64;
         let sql = format!(
-            "SELECT {SUMMARY_COLS} FROM messages m
+            "SELECT {SUMMARY_COLS}, {LIST_METADATA} FROM messages m
              WHERE {}
              ORDER BY m.timestamp DESC, m.rowid DESC
              LIMIT ? OFFSET ?",
@@ -468,7 +474,7 @@ impl Database {
         };
         let limit = request.limit.unwrap_or(60).clamp(1, 200) as i64;
         let sql = format!(
-            "SELECT {SUMMARY_COLS}
+            "SELECT {SUMMARY_COLS}, {LIST_METADATA}
              FROM message_fts
              JOIN messages m ON m.rowid = message_fts.rowid
              WHERE message_fts MATCH ?1 AND m.account_id = ?2
@@ -489,25 +495,27 @@ impl Database {
 
     pub fn get_message(&self, id: &str) -> AppResult<MessageDetail> {
         let sql = format!(
-            "SELECT {SUMMARY_COLS}, m.cc_json, m.bcc_json, m.body_html, m.body_text,
+            "SELECT {SUMMARY_COLS}, m.to_json, m.cc_json, m.bcc_json, m.body_html, m.body_text,
                     m.attachments_json, m.reply_to_json
              FROM messages m WHERE m.id = ?1"
         );
         let detail = self
             .conn
             .query_row(&sql, params![id], |row| {
-                let summary = summary_from_row(row)?;
+                let to = parse_contacts_json(&row.get::<_, String>("to_json")?);
                 let cc_json: String = row.get("cc_json")?;
                 let bcc_json: String = row.get("bcc_json")?;
-                let attachments_json: String = row.get("attachments_json")?;
+                let attachments =
+                    parse_attachments_json(&row.get::<_, String>("attachments_json")?);
                 let reply_to_json: String = row.get("reply_to_json")?;
                 Ok(MessageDetail {
-                    summary,
+                    summary: read_summary(row, recipient_label(&to), !attachments.is_empty())?,
+                    to,
                     cc: parse_contacts_json(&cc_json),
                     bcc: parse_contacts_json(&bcc_json),
                     body_html: row.get("body_html")?,
                     body_text: row.get("body_text")?,
-                    attachments: parse_attachments_json(&attachments_json),
+                    attachments,
                     reply_to: parse_contacts_json(&reply_to_json),
                 })
             })
@@ -516,7 +524,7 @@ impl Database {
     }
 
     fn get_summary(&self, id: &str) -> AppResult<MessageSummary> {
-        let sql = format!("SELECT {SUMMARY_COLS} FROM messages m WHERE m.id = ?1");
+        let sql = format!("SELECT {SUMMARY_COLS}, {LIST_METADATA} FROM messages m WHERE m.id = ?1");
         let summary = self
             .conn
             .query_row(&sql, params![id], summary_from_row)
@@ -1132,30 +1140,45 @@ fn thread_ids(own: &str, parent: &str, references: &str) -> Vec<String> {
     ids
 }
 
+fn recipient_label(to: &[Contact]) -> String {
+    match to.first() {
+        Some(contact) if !contact.name.is_empty() => contact.name.clone(),
+        Some(contact) => contact.email.clone(),
+        None => String::new(),
+    }
+}
+
 fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<MessageSummary> {
-    let to_json: String = row.get(5)?;
-    let labels_json: String = row.get(11)?;
-    let attachments_json: String = row.get(12)?;
+    let label = row.get_ref(15)?.as_str().unwrap_or_default();
+    read_summary(row, label.to_owned(), row.get(16)?)
+}
+
+fn read_summary(
+    row: &Row<'_>,
+    recipient_label: String,
+    has_attachments: bool,
+) -> rusqlite::Result<MessageSummary> {
+    let labels_json: String = row.get(10)?;
     Ok(MessageSummary {
         id: row.get(0)?,
         account_id: row.get(1)?,
         thread_ids: thread_ids(
+            &row.get::<_, String>(12)?,
+            &row.get::<_, String>(13)?,
             &row.get::<_, String>(14)?,
-            &row.get::<_, String>(15)?,
-            &row.get::<_, String>(16)?,
         ),
         folder: row.get(2)?,
         from_name: row.get(3)?,
         from_email: row.get(4)?,
-        to: parse_contacts_json(&to_json),
-        subject: row.get(6)?,
-        snippet: row.get(7)?,
-        timestamp: row.get(8)?,
-        is_read: row.get::<_, i64>(9)? != 0,
-        is_starred: row.get::<_, i64>(10)? != 0,
+        recipient_label,
+        subject: row.get(5)?,
+        snippet: row.get(6)?,
+        timestamp: row.get(7)?,
+        is_read: row.get::<_, i64>(8)? != 0,
+        is_starred: row.get::<_, i64>(9)? != 0,
         labels: serde_json::from_str(&labels_json).unwrap_or_default(),
-        has_attachments: !parse_attachments_json(&attachments_json).is_empty(),
-        accent: row.get::<_, i64>(13)? as u8,
+        has_attachments,
+        accent: row.get::<_, i64>(11)? as u8,
     })
 }
 
@@ -1382,6 +1405,74 @@ mod tests {
             ["<99@mail.test>", "<parent@mail.test>", "<own@mail.test>"]
         );
         assert!(thread_ids("synth:date:<fake@mail.test>", "invalid", "<bad\r\nid>").is_empty());
+    }
+
+    #[test]
+    fn summaries_keep_only_the_recipient_label_and_attachment_flag() {
+        let (mut db, account) = fixture();
+        let mut mail = incoming(40, "Postcards", false, false);
+        mail.to.push(Contact {
+            name: "Second".into(),
+            email: "second@example.test".into(),
+        });
+        mail.attachments.push(Attachment {
+            name: "map.pdf".into(),
+            mime: "application/pdf".into(),
+            size: 0,
+        });
+        let id = db
+            .insert_remote(&account, "INBOX", vec![mail.clone()])
+            .unwrap()[0]
+            .id
+            .clone();
+        let listed = db.list_messages(&request(&account, "inbox", None)).unwrap();
+        let found = db
+            .search_messages(&SearchRequest {
+                account_id: account.clone(),
+                query: "Postcards".into(),
+                limit: None,
+            })
+            .unwrap();
+        let updated = db
+            .set_message_state(&SetStateRequest {
+                id: id.clone(),
+                read: None,
+                starred: Some(true),
+                folder: None,
+            })
+            .unwrap();
+        let detail = db.get_message(&id).unwrap();
+        for row in [&listed[0], &found[0], &updated, &detail.summary] {
+            assert_eq!(row.recipient_label, "Avery Lane");
+            assert!(row.has_attachments);
+            let json = serde_json::to_value(row).unwrap();
+            assert!(json.get("to").is_none());
+            assert!(json.get("attachments").is_none());
+        }
+        assert_eq!(detail.to, mail.to);
+        assert_eq!(detail.attachments, mail.attachments);
+    }
+
+    #[test]
+    fn summaries_handle_unnamed_recipients_and_damaged_metadata() {
+        let (db, _) = fixture();
+        let id = message_id(&db, 1);
+        db.conn
+            .execute(
+                r#"UPDATE messages SET to_json = '[{"name":"","email":"a@x.test"}]' WHERE id = ?1"#,
+                [&id],
+            )
+            .unwrap();
+        assert_eq!(db.get_summary(&id).unwrap().recipient_label, "a@x.test");
+        db.conn
+            .execute(
+                "UPDATE messages SET to_json = 'broken', attachments_json = 'broken' WHERE id = ?1",
+                [&id],
+            )
+            .unwrap();
+        let row = db.get_summary(&id).unwrap();
+        assert!(row.recipient_label.is_empty());
+        assert!(!row.has_attachments);
     }
 
     #[test]
@@ -1734,7 +1825,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(detail.summary.folder, "sent");
-        assert_eq!(detail.summary.to[0].email, "mira@halcyonfield.example");
+        assert_eq!(detail.to[0].email, "mira@halcyonfield.example");
         assert!(detail.body_html.contains("&lt;plain&gt;"));
         assert!(detail.summary.has_attachments);
         let sent = db

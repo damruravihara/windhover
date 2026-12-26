@@ -275,6 +275,16 @@ fn validate_outgoing(input: &SendInput) -> AppResult<()> {
 }
 
 #[tauri::command]
+pub fn set_mailbox_idle(window: tauri::WebviewWindow, idle: bool) {
+    #[cfg(windows)]
+    if window.label() == "main" && matches!(window.is_minimized(), Ok(false)) {
+        crate::webview::request_memory_target(&window, idle);
+    }
+    #[cfg(not(windows))]
+    let _ = (window, idle);
+}
+
+#[tauri::command]
 pub async fn list_accounts(state: State<'_, AppState>) -> AppResult<Vec<Account>> {
     lock_db(state.inner())?.list_accounts()
 }

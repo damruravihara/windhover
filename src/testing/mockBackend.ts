@@ -80,6 +80,7 @@ interface TestHooks {
   notified: { accountId: string; messages: NewMail[] }[];
   syncs: { accountId: string; inboxOnly: boolean }[];
   syncProblems: Record<string, "connection" | "signin" | "pending" | "interrupted">;
+  idleChanges: boolean[];
   holdSync?: Promise<void>;
   holdMessage?: Promise<void>;
   holdFiles?: Promise<void>;
@@ -96,12 +97,17 @@ const hooks: TestHooks = {
   notified: [],
   syncs: [],
   syncProblems: {},
+  idleChanges: [],
   incoming: [],
   failFiles: false,
   failDrafts: false,
   openMessage: () => {},
 };
 (window as unknown as { windhoverTest: TestHooks }).windhoverTest = hooks;
+
+export async function setMailboxIdle(idle: boolean): Promise<void> {
+  hooks.idleChanges.push(idle);
+}
 
 interface RuntimeState {
   version: number;

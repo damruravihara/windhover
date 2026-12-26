@@ -29,7 +29,11 @@ The interface checks local accounts before importing a screen. A new profile loa
 
 The reader waits for the workspace code to load before fetching a message body or marking it read. On the first inbox load, the app gives the local list and selected message a short, shared window to arrive together. Fast reads skip rendering placeholders. Slow reads show the mailbox controls and loading state, so the user can select another message. A late result for a skipped message cannot mark it read. If a screen fails to load, the user can retry. Mailbox timers and keyboard shortcuts stay inactive during sign-in. Window actions load on first use. The mailbox includes toast notifications so that the first offline action can show feedback immediately.
 
-## Minimizing on Windows
+## WebView memory on Windows
+
+After 30 seconds without mailbox input, `mailboxActivity.ts` requests a lower WebView2 memory target while keeping the inbox visible. A key press, pointer press, wheel event, text input or focus returns it to normal. The listener keeps one timeout during activity and stops it during a reading pause. Only transitions cross the native bridge. The timer runs only with an open mailbox.
+
+The native command ignores hints while minimized so the window handler retains control. Memory hints are optional and do not suspend scripts or change sync scheduling.
 
 When the main window is minimized, `webview.rs` hides its child WebView and requests [WebView2's low memory target](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19). Restoring the window shows the same WebView and requests normal memory use. The runtime decides how much memory to release. Older runtimes that lack the target setting still hide and show the view.
 

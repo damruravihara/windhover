@@ -94,6 +94,31 @@ assert.equal(await slow.locator(".message-header").count(), 0);
 await slow.context().close();
 pass("an empty inbox still loads custom folders and unread counts");
 
+// A reading pause should produce one low-memory hint. Activity wakes the
+// reader immediately and a later burst postpones the next hint.
+const idle = await openApp();
+await idle.clock.install();
+await idle.goto(baseUrl, { waitUntil: "networkidle" });
+await ready(idle);
+const changes = () => idle.evaluate(() => window.windhoverTest.idleChanges);
+await idle.clock.fastForward(20_000);
+await idle.keyboard.press("Shift");
+await idle.clock.fastForward(15_000);
+assert.deepEqual(await changes(), []);
+await idle.clock.fastForward(16_000);
+assert.deepEqual(await changes(), [true]);
+await idle.clock.fastForward(60_000);
+assert.deepEqual(await changes(), [true]);
+await idle.locator('[data-message-id="demo-002"] .mail-open').click();
+await idle.getByRole("heading", { name: "One small thing before we lock the brief" }).waitFor();
+await idle.keyboard.press("Shift");
+assert.deepEqual(await changes(), [true, false]);
+await idle.clock.fastForward(31_000);
+await idle.evaluate(() => window.dispatchEvent(new WheelEvent("wheel")));
+assert.deepEqual(await changes(), [true, false, true, false]);
+await idle.context().close();
+pass("idle mail requests low memory once and resumes on input without repeated hints");
+
 const threads = await openApp();
 await threads.goto(baseUrl, { waitUntil: "networkidle" });
 await ready(threads);

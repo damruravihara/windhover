@@ -107,6 +107,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::set_mailbox_idle,
             commands::list_accounts,
             commands::list_messages,
             commands::search_messages,

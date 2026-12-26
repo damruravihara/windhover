@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useConversations } from "./lib/conversations";
+import { watchMailboxActivity } from "./lib/mailboxActivity";
 import { useMailboxSync } from "./lib/useMailboxSync";
 import { viewTitle } from "./lib/folders";
 import { api, errorMessage, hasBackend } from "./lib/api";
@@ -620,6 +621,11 @@ export default function App() {
     const timer = window.setTimeout(() => setOpeningInbox(false), 100);
     return () => window.clearTimeout(timer);
   }, [screen, openingInbox, waitingForInbox]);
+
+  const mailboxOpen = readerReady && !!activeAccountId;
+  useEffect(() => {
+    if (mailboxOpen) return watchMailboxActivity();
+  }, [mailboxOpen]);
 
   const handleViewChange = (nextView: string) => {
     setView(nextView);

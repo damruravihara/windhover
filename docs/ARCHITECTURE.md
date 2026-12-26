@@ -113,6 +113,8 @@ When none of the loaded messages share identifiers, the list skips allocating co
 
 The reader keeps its background mounted across selections. The message ID controls the lifetime of the content, including scroll position and image permissions. Empty and loading states skip HTML sanitization. The list reuses unchanged rows and date formatters, updating relative time labels when the list renders.
 
+After each sanitization attempt, the reader clears DOMPurify's diagnostic list of removed elements and attributes. Otherwise the shared sanitizer can keep discarded nodes and their document alive while the message stays open. The reader uses only the sanitized output.
+
 Mail is untrusted input, so it passes several layers:
 
 1. **Cleaning.** `sanitize.ts` uses DOMPurify to remove scripts, forms, frames and media. Links other than web and mail links lose their target.

@@ -22,18 +22,8 @@ function isDataTable(table: HTMLTableElement): boolean {
   return rows.length > 1 && rows.every((row) => row.cells.length > 1);
 }
 
-/**
- * Mail HTML is untrusted input. Scripts, forms, embedded frames and media are
- * always removed. Mail with its own design keeps its styles and is shown in a
- * frame that cannot run scripts, whose policy blocks remote content until the
- * reader allows it. Plain mail takes Windhover's typography.
- */
-export function sanitizeEmail(
-  rawHtml: string,
-  allowRemoteImages: boolean,
-  embedded?: Map<string, string>,
-): SanitizedEmail {
-  const clean = DOMPurify.sanitize(rawHtml, {
+function cleanDocument(rawHtml: string) {
+  return DOMPurify.sanitize(rawHtml, {
     USE_PROFILES: { html: true },
     WHOLE_DOCUMENT: true,
     FORBID_TAGS: [
@@ -72,7 +62,27 @@ export function sanitizeEmail(
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
   });
+}
 
+/**
+ * Mail HTML is untrusted input. Scripts, forms, embedded frames and media are
+ * always removed. Mail with its own design keeps its styles and is shown in a
+ * frame that cannot run scripts, whose policy blocks remote content until the
+ * reader allows it. Plain mail takes Windhover's typography.
+ */
+export function sanitizeEmail(
+  rawHtml: string,
+  allowRemoteImages: boolean,
+  embedded?: Map<string, string>,
+): SanitizedEmail {
+  let clean: string;
+  try {
+    clean = cleanDocument(rawHtml);
+  } finally {
+    // The shared sanitizer's diagnostic list otherwise keeps discarded DOM
+    // nodes and their owner document alive until another message is opened.
+    DOMPurify.removed.length = 0;
+  }
   const document = new DOMParser().parseFromString(clean, "text/html");
   let blockedImages = 0;
   const inlineIds = new Set<string>();

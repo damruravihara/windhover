@@ -35,20 +35,24 @@ pub fn manage_memory(builder: Builder<Wry>) -> Builder<Wry> {
             return;
         }
         hidden.store(minimized, Ordering::Relaxed);
-        let level = if minimized {
-            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
-        } else {
-            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
-        };
-
-        // Tauri runs this closure on the controller's UI thread. Older
-        // runtimes can still hide the view without supporting the memory hint.
-        let _ = webview.with_webview(move |view| unsafe {
-            if let Ok(core) = view.controller().CoreWebView2() {
-                if let Ok(target) = core.cast::<ICoreWebView2_19>() {
-                    let _ = target.SetMemoryUsageTargetLevel(level);
-                }
-            }
-        });
+        request_memory_target(&main, minimized);
     })
+}
+
+pub fn request_memory_target(webview: &tauri::WebviewWindow, low: bool) {
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+
+    // Tauri runs this closure on the controller's UI thread. Older
+    // runtimes can still hide the view without supporting the memory hint.
+    let _ = webview.with_webview(move |view| unsafe {
+        if let Ok(core) = view.controller().CoreWebView2() {
+            if let Ok(target) = core.cast::<ICoreWebView2_19>() {
+                let _ = target.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
 }

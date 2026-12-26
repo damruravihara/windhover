@@ -30,6 +30,10 @@ const testBuild = import.meta.env.MODE === "e2e";
 export const hasBackend = isDesktop || testBuild;
 
 const desktop = {
+  setMailboxIdle(idle: boolean): Promise<void> {
+    return invoke("set_mailbox_idle", { idle });
+  },
+
   listAccounts(): Promise<Account[]> {
     return invoke("list_accounts");
   },

@@ -72,6 +72,18 @@ function measureIdle(pid, minimized = false) {
   }));
 }
 
+async function openMessage(page, index) {
+  const subject = "Roadmap review note " + index;
+  const started = performance.now();
+  await page.locator(".mail-row").filter({ has: page.getByText(subject, { exact: true }) })
+    .locator(".mail-open").click();
+  await page.waitForFunction(
+    (wanted) => document.querySelector(".message-header h1")?.textContent === wanted,
+    subject,
+  );
+  return performance.now() - started;
+}
+
 export async function benchDesktop(page, pid, dataDir, freshProfileSignInMs) {
   const seeder = path.resolve("src-tauri/target/release/examples/mailbench.exe");
   const seeded = execFileSync(seeder, ["--desktop"], { cwd: dataDir, encoding: "utf8" });
@@ -86,7 +98,13 @@ export async function benchDesktop(page, pid, dataDir, freshProfileSignInMs) {
   // Let the initial sync error for the offline fixture and its toast settle.
   await page.waitForTimeout(9000);
   const idle = measureIdle(pid);
-  // Compare the same inbox before any search or message navigation.
+  // The first sample includes 15 seconds of CPU observation. Allow the
+  // visible inbox to settle past the idle timeout before sampling again.
+  await page.waitForTimeout(15000);
+  const settled = measureIdle(pid);
+  const firstOpenAfterIdleMs = Math.round(await openMessage(page, 2));
+  await openMessage(page, 1);
+  // Minimize with the original message selected.
   const heading = await page.locator(".message-header h1").textContent();
   await page.getByRole("button", { name: "Minimize window" }).click();
   await page.waitForTimeout(9000);
@@ -98,15 +116,7 @@ export async function benchDesktop(page, pid, dataDir, freshProfileSignInMs) {
 
   const open = [];
   for (let i = 2; i <= 16; i++) {
-    const subject = "Roadmap review note " + i;
-    const started = performance.now();
-    await page.locator(".mail-row").filter({ has: page.getByText(subject, { exact: true }) })
-      .locator(".mail-open").click();
-    await page.waitForFunction(
-      (wanted) => document.querySelector(".message-header h1")?.textContent === wanted,
-      subject,
-    );
-    open.push(performance.now() - started);
+    open.push(await openMessage(page, i));
   }
   const search = [];
   for (let i = 90001; i <= 90005; i++) {
@@ -130,6 +140,9 @@ export async function benchDesktop(page, pid, dataDir, freshProfileSignInMs) {
     theme: await page.locator("html").getAttribute("data-theme-id"),
     ...idle,
     inboxReloadMs,
+    visibleIdlePrivateWorkingSetMiB: settled.privateWorkingSetMiB,
+    visibleIdleCpuPercent: settled.idleCpuPercent,
+    firstOpenAfterIdleMs,
     firstOpenAfterRestoreMs: Math.round(open[0]),
     medianClickToHeadingMs: median(open),
     medianSearchToRowMs: median(search),

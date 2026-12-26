@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { saveReport } from "./bench-checks.mjs";
 
 function median(samples) {
@@ -96,7 +97,29 @@ async function openMessage(page, index) {
   return performance.now() - started;
 }
 
-export async function benchDesktop(page, pid, dataDir, freshProfileSignInMs) {
+async function measureDetached(page, pid, withoutDebugger) {
+  // Playwright emulates focus over CDP. Check a real hidden-page timer
+  // without including reconnection overhead in the first-open timings.
+  const heading = await page.locator(".message-header h1").textContent();
+  await page.evaluate(() => {
+    setTimeout(() => { window.hiddenAtTimer = document.hidden; }, 10_000);
+  });
+  await page.getByRole("button", { name: "Minimize window" }).click();
+  const { page: restored, result } = await withoutDebugger(async () => {
+    await sleep(9000);
+    return measureIdle(pid, true);
+  });
+  await restored.waitForFunction(() => !document.hidden);
+  if (!(await restored.evaluate(() => window.hiddenAtTimer))) {
+    throw new Error("The mailbox timer did not run on a hidden page while disconnected.");
+  }
+  if ((await restored.locator(".message-header h1").textContent()) !== heading) {
+    throw new Error("The selected message changed while disconnected.");
+  }
+  return result;
+}
+
+export async function benchDesktop(page, pid, dataDir, freshProfileSignInMs, withoutDebugger) {
   const seeder = path.resolve("src-tauri/target/release/examples/mailbench.exe");
   const seeded = execFileSync(seeder, ["--desktop"], { cwd: dataDir, encoding: "utf8" });
   const messages = Number(seeded.match(/Seeded (\d+) generated messages/)?.[1]);
@@ -142,6 +165,10 @@ export async function benchDesktop(page, pid, dataDir, freshProfileSignInMs) {
     );
     search.push(performance.now() - started);
   }
+  const theme = await page.locator("html").getAttribute("data-theme-id");
+  await page.locator("#mail-search").fill("");
+  await openMessage(page, 1);
+  const detached = await measureDetached(page, pid, withoutDebugger);
   saveReport({
     suite: "desktop",
     profile: "release",
@@ -149,7 +176,10 @@ export async function benchDesktop(page, pid, dataDir, freshProfileSignInMs) {
     freshProfileSignInMs,
     minimizedIdleCpuPercent: minimized.idleCpuPercent,
     minimizedPrivateWorkingSetMiB: minimized.initial.total,
-    theme: await page.locator("html").getAttribute("data-theme-id"),
+    theme,
+    detachedMinimizedIdlePrivateWorkingSetMiB: detached.settled.total,
+    detachedMinimizedIdleCpuPercent: detached.idleCpuPercent,
+    detachedMinimizedMemoryMiB: { initial: detached.initial, settled: detached.settled },
     minimizedIdlePrivateWorkingSetMiB: minimized.settled.total,
     minimizedMemoryMiB: { initial: minimized.initial, settled: minimized.settled },
     processes: idle.processes,

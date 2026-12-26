@@ -13,7 +13,20 @@ const desktop = {
   medianSearchToRowMs: 160, idleCpuPercent: 0.1, minimizedIdleCpuPercent: 0,
   privateWorkingSetMiB: 220, minimizedPrivateWorkingSetMiB: 140,
   minimizedIdlePrivateWorkingSetMiB: 40,
+  detachedMinimizedIdlePrivateWorkingSetMiB: 35, detachedMinimizedIdleCpuPercent: 0,
 };
+
+test("disconnected measurements have separate limits and allow pre-disconnect baselines", () => {
+  const older = { ...desktop };
+  delete older.detachedMinimizedIdlePrivateWorkingSetMiB;
+  delete older.detachedMinimizedIdleCpuPercent;
+  checkReport(desktop, older);
+  assert.throws(() => checkReport(older), /Invalid measurement for detachedMinimized/);
+  assert.throws(() => checkReport({ ...desktop, detachedMinimizedIdleCpuPercent: 4 }, older),
+    /detachedMinimizedIdleCpuPercent/);
+  assert.throws(() => checkReport({ ...desktop, detachedMinimizedIdlePrivateWorkingSetMiB: 48 }, desktop),
+    /detachedMinimizedIdlePrivateWorkingSetMiB/);
+});
 
 test("both minimized snapshots have independent budgets, including with older baselines", () => {
   const older = { ...desktop };

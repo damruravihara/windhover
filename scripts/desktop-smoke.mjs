@@ -235,7 +235,15 @@ try {
 
   if (benchmark) {
     const { benchDesktop } = await import("./bench-desktop.mjs");
-    await benchDesktop(page, child.pid, smokeDataDir, freshProfileSignInMs);
+    await benchDesktop(page, child.pid, smokeDataDir, freshProfileSignInMs, async (measure) => {
+      const url = page.url();
+      await browser.close();
+      const result = await measure();
+      browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+      page = browser.contexts().flatMap((context) => context.pages()).find((p) => p.url() === url);
+      if (!page) throw new Error("Could not reconnect to the mailbox after restore.");
+      return { page, result };
+    });
   }
 
   // Closing through the real titlebar control should shut the host process down.

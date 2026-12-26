@@ -7,6 +7,7 @@ const limits = {
     inboxReloadMs: 5000,
     privateWorkingSetMiB: 650,
     minimizedPrivateWorkingSetMiB: 650,
+    minimizedIdlePrivateWorkingSetMiB: 650,
     idleCpuPercent: 3,
     minimizedIdleCpuPercent: 3,
     medianClickToHeadingMs: 500,
@@ -33,7 +34,8 @@ export function checkReport(report, baseline) {
     const minimum = key.endsWith("Percent") || key === "attachmentRetainedMiB" ? 0 : Number.EPSILON;
     if (!Number.isFinite(value) || value < minimum) throw new Error("Invalid measurement for " + key);
     let limit = ceiling;
-    if (baseline) {
+    // Older reports only sampled memory at the start of minimized idle.
+    if (baseline && (key !== "minimizedIdlePrivateWorkingSetMiB" || Object.hasOwn(baseline, key))) {
       const previous = baseline[key];
       if (!Number.isFinite(previous) || previous < minimum) throw new Error("Invalid baseline for " + key);
       const allowance = key.endsWith("Percent") ? 0.25 : key.endsWith("MiB") ? 12 : 50;

@@ -42,10 +42,19 @@ function measureIdle(pid, minimized = false) {
       $ids += $next
     } while ($next.Count)
     if ($ids.Count -eq 1) { throw "WebView2 processes were not found. Run the benchmark again." }
-    $memory = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process |
-      Where-Object { $_.IDProcess -in $ids })
-    if ($memory.Count -ne $ids.Count) { throw "Incomplete memory sample. Run the benchmark again." }
-    $private = ($memory | Measure-Object WorkingSetPrivate -Sum).Sum
+    function Measure-PrivateMemory {
+      $memory = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process |
+        Where-Object { $_.IDProcess -in $ids })
+      if ($memory.Count -ne $ids.Count) { throw "Incomplete memory sample. Run the benchmark again." }
+      $total = ($memory | Measure-Object WorkingSetPrivate -Sum).Sum
+      $app = ($memory | Where-Object { $_.IDProcess -eq $ids[0] }).WorkingSetPrivate
+      [pscustomobject]@{
+        total = [Math]::Round($total / 1MB, 1)
+        app = [Math]::Round($app / 1MB, 1)
+        webview = [Math]::Round(($total - $app) / 1MB, 1)
+      }
+    }
+    $initial = Measure-PrivateMemory
     $before = (Get-Process -Id $ids | Measure-Object CPU -Sum).Sum
     $watch = [Diagnostics.Stopwatch]::StartNew()
     Start-Sleep -Seconds 15
@@ -53,6 +62,8 @@ function measureIdle(pid, minimized = false) {
     $capacity = $watch.Elapsed.TotalSeconds * [Environment]::ProcessorCount
     Assert-WindowState
     if ($minimized) {
+      $settled = Measure-PrivateMemory
+      Assert-WindowState
       [void][Windhover.BenchWindow]::ShowWindowAsync($window, 9)
       $restore = [Diagnostics.Stopwatch]::StartNew()
       while ([Windhover.BenchWindow]::IsIconic($window) -or ![Windhover.BenchWindow]::IsWindowVisible($child)) {
@@ -63,7 +74,8 @@ function measureIdle(pid, minimized = false) {
     [pscustomobject]@{
       processes = $ids.Count
       idleCpuPercent = [Math]::Round(100 * ($after - $before) / $capacity, 3)
-      privateWorkingSetMiB = [Math]::Round($private / 1MB, 1)
+      initial = $initial
+      settled = $settled
     } | ConvertTo-Json
   `;
   return JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", counters], {
@@ -136,11 +148,15 @@ export async function benchDesktop(page, pid, dataDir, freshProfileSignInMs) {
     messages,
     freshProfileSignInMs,
     minimizedIdleCpuPercent: minimized.idleCpuPercent,
-    minimizedPrivateWorkingSetMiB: minimized.privateWorkingSetMiB,
+    minimizedPrivateWorkingSetMiB: minimized.initial.total,
     theme: await page.locator("html").getAttribute("data-theme-id"),
-    ...idle,
+    minimizedIdlePrivateWorkingSetMiB: minimized.settled.total,
+    minimizedMemoryMiB: { initial: minimized.initial, settled: minimized.settled },
+    processes: idle.processes,
+    idleCpuPercent: idle.idleCpuPercent,
+    privateWorkingSetMiB: idle.initial.total,
     inboxReloadMs,
-    visibleIdlePrivateWorkingSetMiB: settled.privateWorkingSetMiB,
+    visibleIdlePrivateWorkingSetMiB: settled.initial.total,
     visibleIdleCpuPercent: settled.idleCpuPercent,
     firstOpenAfterIdleMs,
     firstOpenAfterRestoreMs: Math.round(open[0]),

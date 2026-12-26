@@ -42,7 +42,7 @@ export interface MessageSummary {
   folder: string;
   fromName: string;
   fromEmail: string;
-  to: Contact[];
+  recipientLabel: string;
   subject: string;
   snippet: string;
   timestamp: number;
@@ -54,6 +54,7 @@ export interface MessageSummary {
 }
 
 export interface MessageDetail extends MessageSummary {
+  to: Contact[];
   cc: Contact[];
   bcc: Contact[];
   bodyHtml: string;

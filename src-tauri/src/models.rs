@@ -57,7 +57,8 @@ pub struct MessageSummary {
     pub folder: String,
     pub from_name: String,
     pub from_email: String,
-    pub to: Vec<Contact>,
+    /// The list only needs the first addressee for mail sent by this account.
+    pub recipient_label: String,
     pub subject: String,
     pub snippet: String,
     pub timestamp: i64,
@@ -73,6 +74,7 @@ pub struct MessageSummary {
 pub struct MessageDetail {
     #[serde(flatten)]
     pub summary: MessageSummary,
+    pub to: Vec<Contact>,
     pub cc: Vec<Contact>,
     pub bcc: Vec<Contact>,
     pub body_html: String,

@@ -13,7 +13,8 @@ export interface ConversationRow {
 
 /** Link chains in either arrival order, even when the root isn't downloaded.
  * Entries arrive newest first. Never use the subject as an identifier. */
-function groupMessages(messages: MessageSummary[]): MessageSummary[][] {
+function groupMessages(messages: MessageSummary[]): MessageSummary[][] | null {
+  let linked = false;
   const parents = messages.map((_, index) => index);
   const root = (index: number) => {
     while (parents[index] !== index) {
@@ -29,9 +30,14 @@ function groupMessages(messages: MessageSummary[]): MessageSummary[][] {
       const key = message.accountId + "\0" + header;
       const owner = owners.get(key);
       if (owner === undefined) owners.set(key, index);
-      else parents[root(index)] = root(owner);
+      else if (owner !== index) {
+        linked = true;
+        parents[root(index)] = root(owner);
+      }
     }
   });
+  // Skip the group map and per-message arrays for a page of unrelated mail.
+  if (!linked) return null;
   const groups = new Map<number, MessageSummary[]>();
   messages.forEach((message, index) => {
     const key = root(index);
@@ -55,6 +61,8 @@ export function useConversations(messages: MessageSummary[], selectedId: string 
     () => available && enabled ? groupMessages(messages) : null,
     [messages, available, enabled],
   );
+  // Flat lists do not change shape when the reader selection moves.
+  const groupedSelection = groups ? selectedId : null;
   const rows = useMemo(() => {
     if (!groups) return messages.map((message): ConversationRow => ({ message }));
     const rows: ConversationRow[] = [];
@@ -65,14 +73,14 @@ export function useConversations(messages: MessageSummary[], selectedId: string 
       }
       const expanded = members.some((message) => open.has(message.id));
       // Collapsing around an older selection must not change the open message.
-      const selected = !expanded && members.find((message) => message.id === selectedId);
+      const selected = !expanded && members.find((message) => message.id === groupedSelection);
       rows.push({ message: selected || members[0], members, expanded });
       if (expanded) {
         for (const message of members.slice(1)) rows.push({ message, nested: true });
       }
     }
     return rows;
-  }, [groups, messages, open, selectedId]);
+  }, [groups, messages, open, groupedSelection]);
 
   function toggleGroup(members: MessageSummary[]) {
     setOpen((previous) => {

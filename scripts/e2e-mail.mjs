@@ -91,8 +91,32 @@ await slow.reload();
 await slow.getByRole("heading", { name: "A quiet inbox" }).waitFor();
 await slow.locator('.nav-item[title="Projects"] .nav-count').filter({ hasText: "1" }).waitFor();
 assert.equal(await slow.locator(".message-header").count(), 0);
-await slow.context().close();
 pass("an empty inbox still loads custom folders and unread counts");
+
+// A state update merges the small list row into the reader. It must leave
+// the full addresses intact for subsequent replies.
+await slow.evaluate(() => {
+  const state = JSON.parse(localStorage.getItem("windhover.mock.v1"));
+  const message = state.messages[0];
+  message.folder = "sent";
+  message.fromEmail = state.accounts[0].email;
+  message.to = [
+    { name: "Rae", email: "rae@example.test" },
+    { name: "Lee", email: "lee@example.test" },
+  ];
+  localStorage.setItem("windhover.mock.v1", JSON.stringify(state));
+});
+await slow.reload();
+await chooseFolder(slow, "Sent");
+await ready(slow);
+await slow.locator(".mail-sender").filter({ hasText: "Rae" }).waitFor();
+await slow.locator(".mail-row .star-btn").click();
+await slow.getByRole("button", { name: "Reply all", exact: true }).click();
+const replyToAll = await slow.locator("#compose-to").inputValue();
+assert.match(replyToAll, /rae@example\.test/);
+assert.match(replyToAll, /lee@example\.test/);
+await slow.context().close();
+pass("sent rows show the first recipient and Reply All keeps every address after starring");
 
 // A reading pause should produce one low-memory hint. Activity wakes the
 // reader immediately and a later burst postpones the next hint.

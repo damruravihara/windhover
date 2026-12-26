@@ -42,6 +42,31 @@ const pass = (message) => {
   console.log(`PASS ${String(step).padStart(2, "0")}  ${message}`);
 };
 
+// Removed form fields should be collectible even while this message stays open.
+const retention = await openApp();
+await retention.goto(baseUrl);
+await ready(retention);
+await retention.evaluate(() => {
+  const state = JSON.parse(localStorage.getItem("windhover.mock.v1"));
+  const message = state.messages.find((entry) => entry.id === "demo-001");
+  message.bodyHtml = "<p>Visible text</p>" + '<input value="discarded-field">'.repeat(5000);
+  localStorage.setItem("windhover.mock.v1", JSON.stringify(state));
+});
+await retention.reload();
+await retention.locator(".email-content").getByText("Visible text").waitFor();
+assert.equal(await retention.locator(".email-content input").count(), 0);
+const cdp = await retention.context().newCDPSession(retention);
+await cdp.send("HeapProfiler.collectGarbage");
+const { result: prototype } = await cdp.send("Runtime.evaluate", { expression: "HTMLInputElement.prototype" });
+const { objects } = await cdp.send("Runtime.queryObjects", { prototypeObjectId: prototype.objectId });
+const { result: retained } = await cdp.send("Runtime.callFunctionOn", {
+  objectId: objects.objectId,
+  functionDeclaration: 'function () { return this.filter(input => input.value === "discarded-field").length; }',
+});
+assert.equal(retained.value, 0);
+await retention.context().close();
+pass("the reader releases discarded form fields while keeping the message visible");
+
 // If the reader cannot load, leave unread mail untouched until retry succeeds.
 const startup = await openApp();
 await startup.route("**/assets/MailWorkspace-*.js", (route) => route.abort());

@@ -12,7 +12,23 @@ const desktop = {
   freshProfileSignInMs: 800, inboxReloadMs: 400, medianClickToHeadingMs: 100,
   medianSearchToRowMs: 160, idleCpuPercent: 0.1, minimizedIdleCpuPercent: 0,
   privateWorkingSetMiB: 220, minimizedPrivateWorkingSetMiB: 140,
+  minimizedIdlePrivateWorkingSetMiB: 40,
 };
+
+test("both minimized snapshots have independent budgets, including with older baselines", () => {
+  const older = { ...desktop };
+  delete older.minimizedIdlePrivateWorkingSetMiB;
+  checkReport(desktop, older);
+  assert.throws(() => checkReport(older), /Invalid measurement for minimizedIdlePrivateWorkingSetMiB/);
+  assert.throws(() => checkReport({ ...desktop, minimizedPrivateWorkingSetMiB: 190 }, older),
+    /minimizedPrivateWorkingSetMiB/);
+  assert.throws(() => checkReport({ ...desktop, minimizedIdlePrivateWorkingSetMiB: 651 }, older),
+    /minimizedIdlePrivateWorkingSetMiB/);
+  assert.throws(() => checkReport({ ...desktop, minimizedIdlePrivateWorkingSetMiB: 53 }, desktop),
+    /minimizedIdlePrivateWorkingSetMiB/);
+  assert.throws(() => checkReport(desktop, { ...desktop, minimizedIdlePrivateWorkingSetMiB: null }),
+    /Invalid baseline/);
+});
 
 test("absolute budgets apply even without a baseline", () => {
   checkReport(core);

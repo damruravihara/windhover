@@ -22,10 +22,23 @@ function isDataTable(table: HTMLTableElement): boolean {
   return rows.length > 1 && rows.every((row) => row.cells.length > 1);
 }
 
-function cleanDocument(rawHtml: string) {
-  return DOMPurify.sanitize(rawHtml, {
+// When returning nodes, DOMPurify drops the whole element for a refused `is`,
+// even the body. Blanking the value keeps the text and names no component.
+DOMPurify.addHook("uponSanitizeAttribute", (_element, attribute) => {
+  if (attribute.attrName === "is") attribute.attrValue = "";
+});
+
+/**
+ * The cleaned message as the sanitizer's own document, so a large message is
+ * not written out and parsed a second time. That document must stay inert:
+ * images in a live one start loading before they can be blocked.
+ */
+function cleanDocument(rawHtml: string): Document {
+  const root = DOMPurify.sanitize(rawHtml, {
     USE_PROFILES: { html: true },
     WHOLE_DOCUMENT: true,
+    RETURN_DOM: true,
+    ADD_ATTR: ["is"], // Always blank, see the hook above.
     FORBID_TAGS: [
       "map",
       "area",
@@ -62,6 +75,11 @@ function cleanDocument(rawHtml: string) {
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
   });
+  const clean = root?.ownerDocument;
+  if (!clean || clean.defaultView) throw new Error("The cleaned message is not in an inert document.");
+  // A page of frames has no body once its frames are removed.
+  if (!clean.body) clean.documentElement.append(clean.createElement("body"));
+  return clean;
 }
 
 /**
@@ -75,15 +93,14 @@ export function sanitizeEmail(
   allowRemoteImages: boolean,
   embedded?: Map<string, string>,
 ): SanitizedEmail {
-  let clean: string;
+  let document: Document;
   try {
-    clean = cleanDocument(rawHtml);
+    document = cleanDocument(rawHtml);
   } finally {
     // The shared sanitizer's diagnostic list otherwise keeps discarded DOM
     // nodes and their owner document alive until another message is opened.
     DOMPurify.removed.length = 0;
   }
-  const document = new DOMParser().parseFromString(clean, "text/html");
   let blockedImages = 0;
   const inlineIds = new Set<string>();
   let missingInline = false;
@@ -181,7 +198,8 @@ function frameDocument(source: Document, allowRemoteImages: boolean): string {
   const policy = `default-src 'none'; style-src 'unsafe-inline'; img-src ${images}; base-uri 'none'; form-action 'none'`;
   const wrapper = source.createElement("div");
   wrapper.id = "windhover-mail";
-  wrapper.append(...Array.from(source.body.childNodes));
+  // One at a time: a very long message has more nodes than a call can take.
+  while (source.body.firstChild) wrapper.append(source.body.firstChild);
   source.body.append(wrapper);
   const base = [
     "html, body { margin: 0; padding: 0; }",

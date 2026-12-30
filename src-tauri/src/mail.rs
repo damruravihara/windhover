@@ -10,13 +10,15 @@ use lettre::message::{
     Attachment as LettreAttachment, Mailbox, Message, MessageBuilder, MultiPart,
 };
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
+use lettre::transport::smtp::client::{Tls, TlsParameters};
+use lettre::transport::smtp::AsyncSmtpTransportBuilder;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 use mailparse::{DispositionType, MailHeaderMap, ParsedMail};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -649,6 +651,24 @@ fn add_body(
         .map_err(|e| mail_error("Could not assemble the email", e))
 }
 
+/// The library would try the server's addresses one at a time, so it is given one
+/// that answers. The certificate must still match the server's name.
+fn smtp_builder(
+    address: IpAddr,
+    port: u16,
+    server: TlsParameters,
+    implicit_tls: bool,
+) -> AsyncSmtpTransportBuilder {
+    let tls = if implicit_tls {
+        Tls::Wrapper(server)
+    } else {
+        Tls::Required(server)
+    };
+    AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(address.to_string())
+        .port(port)
+        .tls(tls)
+}
+
 /// Send through SMTP. Port 465 uses implicit TLS; every other port requires
 /// STARTTLS, so Windhover never sends credentials or mail over a plain link.
 pub async fn send_smtp(
@@ -661,14 +681,17 @@ pub async fn send_smtp(
     ensure_crypto_provider();
     let email = build_outgoing(account, input, message_id, thread)?;
     let raw = email.formatted();
-    let builder = if account.smtp_port == 465 {
-        AsyncSmtpTransport::<Tokio1Executor>::relay(&account.smtp_host)
-    } else {
-        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&account.smtp_host)
-    }
-    .map_err(|e| mail_error("The SMTP server name is not valid", e))?;
+    let (host, port) = (account.smtp_host.as_str(), account.smtp_port);
+    let server = TlsParameters::new(host.into())
+        .map_err(|e| mail_error("The SMTP server name is not valid", e))?;
+    let address = tokio::time::timeout(CONNECT_TIMEOUT, connect_tcp(host, port))
+        .await
+        .map_err(|_| AppError::Mail(format!("Timed out connecting to {host}:{port}.")))?
+        .and_then(|connection| connection.peer_addr())
+        .map_err(|e| mail_error("Could not connect to the SMTP server", e))?
+        .ip();
 
-    let builder = builder.port(account.smtp_port);
+    let builder = smtp_builder(address, port, server, port == 465);
     let transport = match credential {
         Credential::Password(password) => {
             builder.credentials(Credentials::new(account.username.clone(), password.clone()))
@@ -869,6 +892,75 @@ mod tests {
             io::ErrorKind::ConnectionRefused
         );
         assert!(first_connected(Vec::new(), refuse).await.is_err());
+    }
+
+    /// Tries to send through a local server and returns what the server was sent.
+    async fn sent_to_smtp(implicit_tls: bool, offer: &'static str) -> Vec<u8> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        ensure_crypto_provider();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut received = Vec::new();
+            let mut chunk = [0u8; 4096];
+            if !implicit_tls {
+                stream.write_all(b"220 ready\r\n").await.unwrap();
+            }
+            while let Ok(length @ 1..) = stream.read(&mut chunk).await {
+                received.extend_from_slice(&chunk[..length]);
+                if chunk[0] == 0x16 {
+                    break; // The start of a TLS handshake is enough.
+                }
+                let reply = if chunk.starts_with(b"EHLO") {
+                    offer
+                } else {
+                    "220 go ahead\r\n"
+                };
+                stream.write_all(reply.as_bytes()).await.unwrap();
+            }
+            received
+        });
+        let name = TlsParameters::new("mail.example.test".into()).unwrap();
+        let transport = smtp_builder(address.ip(), address.port(), name, implicit_tls)
+            .credentials(Credentials::new("avery".into(), "secret".into()))
+            .build();
+        let envelope = lettre::address::Envelope::new(
+            Some("avery@mail.example".parse().unwrap()),
+            vec!["mira@mail.example".parse().unwrap()],
+        )
+        .unwrap();
+        let sending = transport.send_raw(&envelope, b"Hello");
+        let result = tokio::time::timeout(Duration::from_secs(10), sending).await;
+        assert!(result.unwrap().is_err());
+        server.await.unwrap()
+    }
+
+    fn contains(bytes: &[u8], text: &str) -> bool {
+        bytes
+            .windows(text.len())
+            .any(|part| part == text.as_bytes())
+    }
+
+    #[tokio::test]
+    async fn smtp_asks_for_the_server_by_name_when_given_an_address() {
+        let implicit = sent_to_smtp(true, "").await;
+        assert_eq!(implicit[0], 0x16, "TLS starts at once");
+        assert!(contains(&implicit, "mail.example.test"));
+
+        let upgraded = sent_to_smtp(false, "250-hi\r\n250-STARTTLS\r\n250 AUTH PLAIN\r\n").await;
+        assert!(contains(&upgraded, "STARTTLS\r\n\x16"));
+        assert!(contains(&upgraded, "mail.example.test"));
+        assert!(!contains(&upgraded, "AUTH"));
+    }
+
+    #[tokio::test]
+    async fn smtp_sends_nothing_private_without_tls() {
+        let received = sent_to_smtp(false, "250-hi\r\n250 AUTH PLAIN LOGIN\r\n").await;
+        assert!(received.starts_with(b"EHLO"));
+        for private in ["AUTH", "MAIL", "RCPT", "DATA", "Hello"] {
+            assert!(!contains(&received, private), "{private} was sent");
+        }
     }
 
     #[tokio::test]

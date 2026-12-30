@@ -156,7 +156,8 @@ A theme is a set of 38 colors for light and for dark, applied as CSS variables. 
 | Connecting to IMAP | 20 seconds |
 | One IMAP command | 35 seconds |
 | Uploading or downloading one whole message | 4 minutes |
+| Finding an SMTP address that answers | 20 seconds |
 | Sending | 60 seconds to connect, 5 minutes in total |
 | Waiting for the Microsoft sign-in | 5 minutes |
 
-The IMAP connection limit covers every address of the server. If one stays silent for a quarter of a second, `connect_imap` tries the next as well, alternating IPv6 and IPv4, and keeps the first that answers. A network with broken IPv6 can still reach its mail over IPv4.
+The IMAP and SMTP address limits cover every address of the server. If one stays silent for a quarter of a second, `connect_tcp` tries the next as well, alternating IPv6 and IPv4, and keeps the first that answers. A network with broken IPv6 can still use mail over IPv4. The SMTP library cannot use that connection, so `send_smtp` closes it and gives the library its address. The certificate is still checked against the server's name.

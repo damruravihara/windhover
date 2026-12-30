@@ -71,6 +71,8 @@ Search text is reduced to letters, digits and underscores in lower case before i
 
 **Order.** A sync sends changes first, then downloads. A send also runs about 1.5 seconds after a change. One lock per account keeps the two apart.
 
+**Inbox first.** A full sync starts with the Inbox. If it changed, `sync_account` signals the interface through a channel, so the Inbox appears while the other folders are still downloading. The report at the end sets the sync time and shows the one notice. Until a mailbox has finished its first sync, an empty list shows as loading.
+
 **Conflicts.** The server wins, except where a local change is waiting.
 
 **Matching downloaded mail.** Imports first look for the exact Message-ID within the account using the existing index. Only a Sent message without a match needs the subject and time check for a local copy. Keeping those lookups separate avoids scanning the account for every downloaded message.

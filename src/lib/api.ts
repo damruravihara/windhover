@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   Account,
@@ -90,8 +90,14 @@ const desktop = {
     return invoke("remove_account", { accountId });
   },
 
-  syncAccount(accountId: string, inboxOnly = false): Promise<SyncReport> {
-    return invoke("sync_account", { accountId, inboxOnly });
+  /** `onInbox` runs if the Inbox changed and other folders are still syncing. */
+  syncAccount(
+    accountId: string,
+    inboxOnly = false,
+    onInbox: () => void = () => {},
+  ): Promise<SyncReport> {
+    const inboxReady = new Channel<null>(onInbox);
+    return invoke("sync_account", { accountId, inboxOnly, inboxReady });
   },
 
   sendMessage(request: SendInput): Promise<MessageDetail> {

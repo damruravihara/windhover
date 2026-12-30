@@ -179,7 +179,7 @@ try {
       load_attachments: { id: "none" },
       save_attachment: { id: "none", index: 0 },
       open_attachment: { id: "none", index: 0 },
-      sync_account: { accountId: "none", inboxOnly: true },
+      sync_account: { accountId: "none", inboxOnly: true, inboxReady: "__CHANNEL__:1" },
       notify_new_mail: { accountId: "none", messages: [] },
     };
     const results = {};

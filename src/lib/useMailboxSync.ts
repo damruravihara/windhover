@@ -31,14 +31,15 @@ export interface SyncStatus {
 export function useMailboxSync(
   accounts: Account[],
   activeId: string,
-  onReport: (account: Account, report: SyncReport, reason: Reason) => void,
+  onInbox: (account: Account, reason: Reason) => void,
+  onReport: (account: Account, report: SyncReport, reason: Reason, inboxShown: boolean) => void,
   onProblem: (message: string) => void,
 ) {
   const [offline, setOffline] = useState(() => !navigator.onLine);
   const [statuses, setStatuses] = useState<Record<string, Mailbox>>({});
   const mailboxes = useRef(new Map<string, Mailbox>());
-  const callbacks = useRef({ onReport, onProblem });
-  callbacks.current = { onReport, onProblem };
+  const callbacks = useRef({ onInbox, onReport, onProblem });
+  callbacks.current = { onInbox, onReport, onProblem };
 
   const check = async (account: Account, reason: Reason) => {
     const { id } = account;
@@ -77,8 +78,14 @@ export function useMailboxSync(
       box.failures++;
       if (full) box.fullDue = 0;
     };
+    let inboxShown = false;
     try {
-      const report = await api.syncAccount(id, !full);
+      const report = await api.syncAccount(id, !full, () => {
+        // The signal and the report travel separately and may swap places.
+        if (mailboxes.current.get(id) !== box || !box.running) return;
+        inboxShown = true;
+        callbacks.current.onInbox(account, reason);
+      });
       if (mailboxes.current.get(id) !== box) return;
       // A failed pull may already have committed a batch that the retry skips.
       const refresh = box.issue === "failed";
@@ -89,7 +96,9 @@ export function useMailboxSync(
         box.failures = 0;
         if (full) box.fullDue = now + FULL_MS;
       }
-      callbacks.current.onReport(account, refresh ? { ...report, changed: true } : report, reason);
+      callbacks.current.onReport(
+        account, refresh ? { ...report, changed: true } : report, reason, inboxShown,
+      );
     } catch (error) {
       if (mailboxes.current.get(id) !== box) return;
       const rejected = error && typeof error === "object" && "needsSignIn" in error

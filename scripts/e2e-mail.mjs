@@ -627,6 +627,67 @@ assert.deepEqual(retries, [1, 2, 4, 8, 13], "retries start on the tick nearest t
 await hidden.context().close();
 pass("slowed timers in a hidden window do not delay Inbox checks or retries");
 
+// A new mailbox shows its Inbox while the other folders are still downloading.
+const fresh = await openApp();
+await fresh.goto(baseUrl, { waitUntil: "networkidle" });
+await ready(fresh);
+await fresh.evaluate(() => {
+  const fixture = JSON.parse(localStorage.getItem("windhover.mock.v1"));
+  fixture.accounts = [{ ...fixture.accounts[0], id: "fresh", label: "Fresh" }];
+  localStorage.setItem("windhover.mock.v1", JSON.stringify(fixture));
+});
+await fresh.addInitScript(() => {
+  let test;
+  Object.defineProperty(window, "windhoverTest", {
+    get: () => test,
+    set: (hooks) => {
+      test = hooks;
+      if (window.name === "broken") {
+        hooks.syncProblems.fresh = "interrupted";
+      }
+      hooks.incoming.push(
+        { subject: "First letter", fromName: "Mira" },
+        { subject: "Second letter", fromName: "Noor" },
+      );
+      hooks.holdSync = new Promise((done) => (window.releaseInbox = done));
+      hooks.holdFolders = new Promise((done) => (window.releaseFolders = done));
+    },
+  });
+});
+await fresh.reload({ waitUntil: "networkidle" });
+await fresh.getByLabel("Loading messages").waitFor();
+assert.equal(await fresh.getByText("A quiet inbox").count(), 0, "nothing claims to be empty yet");
+await fresh.evaluate(() => window.releaseInbox());
+await fresh.locator(".mail-row", { hasText: "First letter" }).waitFor();
+await fresh.locator(".status-title").filter({ hasText: "Syncing mail..." }).waitFor();
+const freshSynced = () =>
+  fresh.evaluate(() => localStorage.getItem("windhover.lastSync.fresh"));
+assert.equal(await freshSynced(), null, "the sync is not finished");
+assert.equal(await fresh.locator(".toast").count(), 0);
+await chooseFolder(fresh, "Sent");
+await fresh.getByLabel("Loading messages").waitFor();
+await chooseFolder(fresh, "Inbox");
+await fresh.locator(".mail-open", { hasText: "First letter" }).click();
+await fresh.locator(".message-header h1", { hasText: "First letter" }).waitFor();
+await fresh.evaluate(() => window.releaseFolders());
+await fresh.getByText("Synced · 2 new.").waitFor();
+assert.equal(await fresh.locator(".toast").count(), 1);
+assert.ok(await freshSynced());
+assert.match(await fresh.locator(".message-header h1").textContent(), /First letter/);
+assert.equal(await hooks(fresh, () => window.windhoverTest.syncs.length), 1);
+
+// Losing the connection after the Inbox keeps what was shown.
+await fresh.evaluate(() => localStorage.removeItem("windhover.lastSync.fresh"));
+await fresh.evaluate(() => (window.name = "broken"));
+await fresh.reload({ waitUntil: "networkidle" });
+await fresh.evaluate(() => window.releaseInbox());
+await fresh.waitForFunction(() => document.querySelectorAll(".mail-row").length === 4);
+await fresh.evaluate(() => window.releaseFolders());
+await fresh.locator(".status-title").filter({ hasText: "Sync interrupted" }).waitFor();
+assert.equal(await fresh.locator(".mail-row").count(), 4);
+await fresh.context().close();
+pass("a new mailbox shows its Inbox before the other folders finish");
+
 const recovery = await openApp();
 await recovery.clock.install();
 await recovery.goto(baseUrl, { waitUntil: "networkidle" });

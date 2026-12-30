@@ -9,6 +9,7 @@ use crate::models::{
     AddAccountInput, DraftContent, ListRequest, MessageSummary, OutgoingAttachment,
     SaveDraftRequest, SetStateRequest,
 };
+use async_imap::types::Flag;
 use tokio::net::TcpStream;
 
 #[test]
@@ -379,6 +380,148 @@ async fn older_mail_only_downloads_missing_history_in_the_requested_folder() {
     }
     drop(session);
     assert_eq!(server.await.unwrap(), ["INBOX", "INBOX"]);
+}
+
+/// Checks an Inbox whose cache holds `cached`, on a server that has `mail` and
+/// refuses commands starting with `refuse`. Returns the result, the fetches the
+/// server saw, and the UIDs and starred subjects still cached.
+async fn check_inbox(
+    mail: Vec<(u32, &'static str)>,
+    cached: std::ops::RangeInclusive<u32>,
+    refuse: &'static str,
+) -> (
+    AppResult<PullReport>,
+    Vec<String>,
+    HashSet<u32>,
+    Vec<String>,
+) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (mut db, account) = test_account();
+    let folders = classify(&[listed("INBOX", vec![])]);
+    db.save_folders(&account.id, &folders).unwrap();
+    db.enter_folder(&account.id, &folders[0], Some(7)).unwrap();
+    let messages = cached
+        .map(|uid| {
+            let raw = format!("Subject: s{uid}\r\nMessage-ID: <{uid}@sender.test>\r\n\r\nHi");
+            let mut message = parse_rfc822(raw.as_bytes(), uid, false, false).unwrap();
+            message.folder = "inbox".into();
+            message
+        })
+        .collect();
+    db.insert_remote(&account.id, "INBOX", messages).unwrap();
+    let db = Mutex::new(db);
+    let (client, server) = tokio::io::duplex(8192);
+    let task = tokio::spawn(async move {
+        let mut stream = BufReader::new(server);
+        let mut line = String::new();
+        let mut fetches = Vec::new();
+        while stream.read_line(&mut line).await.unwrap_or(0) > 0 {
+            let (tag, command) = line.trim_end().split_once(' ').unwrap();
+            let mut status = "OK done";
+            let mut reply = String::new();
+            if command.starts_with("LIST") {
+                reply = "* LIST () \"/\" \"INBOX\"\r\n".into();
+            } else if command.starts_with("SELECT") {
+                reply = format!("* {} EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n", mail.len());
+            } else if command.contains("FETCH") {
+                fetches.push(command.to_string());
+                let set = command
+                    .trim_start_matches("UID ")
+                    .split(' ')
+                    .nth(1)
+                    .unwrap();
+                let (from, to) = set.split_once(':').unwrap();
+                let from: u32 = from.parse().unwrap();
+                let to: u32 = to.parse().unwrap_or(u32::MAX);
+                for (index, (uid, flags)) in mail.iter().enumerate() {
+                    let number = index as u32 + 1;
+                    let place = if command.starts_with("UID") {
+                        *uid
+                    } else {
+                        number
+                    };
+                    if (from..=to).contains(&place) {
+                        reply += &format!("* {number} FETCH (UID {uid} FLAGS ({flags}))\r\n");
+                    }
+                }
+                if !refuse.is_empty() && command.starts_with(refuse) {
+                    status = "NO try later";
+                    reply.clear();
+                }
+            }
+            let reply = format!("{reply}{tag} {status}\r\n");
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            line.clear();
+        }
+        fetches
+    });
+    let mut session = async_imap::Client::new(client)
+        .login("me", "pass")
+        .await
+        .map_err(|(error, _)| error)
+        .unwrap();
+    let result = pull(&mut session, &db, &account.id, Scope::Inbox).await;
+    drop(session);
+    let starred = subjects(&db, &account.id, "starred");
+    let left = db
+        .lock()
+        .unwrap()
+        .enter_folder(&account.id, &folders[0], Some(7))
+        .unwrap();
+    (result, task.await.unwrap(), left, starred)
+}
+
+fn inbox(count: u32) -> Vec<(u32, &'static str)> {
+    (1..=count).map(|uid| (uid, "")).collect()
+}
+
+#[tokio::test]
+async fn a_check_of_a_large_folder_lists_only_new_and_cached_mail() {
+    let (result, fetches, left, _) = check_inbox(inbox(1000), 801..=1000, "").await;
+    assert!(!result.unwrap().changed);
+    assert_eq!(fetches, ["FETCH 801:* (UID FLAGS)"]);
+    assert_eq!(left.len(), 200);
+
+    // Older cached mail still follows the server.
+    let mut mail = inbox(1000);
+    mail[699].1 = "\\Flagged";
+    mail.remove(749);
+    let (result, fetches, left, starred) = check_inbox(mail, 700..=1000, "").await;
+    assert!(result.unwrap().changed);
+    assert_eq!(
+        fetches,
+        ["FETCH 800:* (UID FLAGS)", "UID FETCH 700:800 (UID FLAGS)"]
+    );
+    assert_eq!(left, (700..=1000).filter(|uid| *uid != 750).collect());
+    assert_eq!(starred, ["s700"]);
+}
+
+#[tokio::test]
+async fn mail_marked_for_deletion_does_not_shorten_the_page() {
+    let mut mail = inbox(300);
+    mail[299].1 = "\\Deleted";
+    let (result, fetches, left, _) = check_inbox(mail, 100..=300, "").await;
+    result.unwrap();
+    assert_eq!(
+        fetches,
+        ["FETCH 101:* (UID FLAGS)", "UID FETCH 1:* (UID FLAGS)"]
+    );
+    assert_eq!(left, (100..=299).collect());
+}
+
+#[tokio::test]
+async fn a_refused_check_keeps_cached_mail() {
+    for (count, refuse) in [(150, "UID FETCH 1:*"), (1000, "FETCH"), (1000, "UID FETCH")] {
+        let cached = count - 149..=count;
+        let cached = if refuse == "UID FETCH" {
+            700..=1000
+        } else {
+            cached
+        };
+        let (result, _, left, _) = check_inbox(inbox(count), cached.clone(), refuse).await;
+        assert!(result.is_err(), "{refuse}");
+        assert_eq!(left, cached.collect(), "{refuse}");
+    }
 }
 
 #[tokio::test]

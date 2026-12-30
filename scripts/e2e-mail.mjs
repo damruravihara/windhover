@@ -606,8 +606,26 @@ assert.deepEqual(
   [0, 0, 1, 1, 2, 2, 3],
   "a hidden window checks the Inbox on every second tick",
 );
+// Retry delays run from the end of the failed check, so the matching tick is always early.
+await hidden.evaluate(() => {
+  window.windhoverTest.syncProblems["demo-personal"] = "connection";
+});
+let failed = await checks();
+for (let tick = 0; tick < 3 && (await checks()) === failed; tick++) {
+  await hidden.clock.runFor(59_900);
+}
+assert.equal(await checks(), ++failed, "the first check fails");
+const retries = [];
+for (let tick = 1; tick <= 13; tick++) {
+  await hidden.clock.runFor(59_900);
+  if ((await checks()) > failed) {
+    retries.push(tick);
+    failed = await checks();
+  }
+}
+assert.deepEqual(retries, [1, 2, 4, 8, 13], "retries start on the tick nearest their delay");
 await hidden.context().close();
-pass("slowed timers in a hidden window do not delay Inbox checks");
+pass("slowed timers in a hidden window do not delay Inbox checks or retries");
 
 const recovery = await openApp();
 await recovery.clock.install();

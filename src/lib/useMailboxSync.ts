@@ -52,10 +52,12 @@ export function useMailboxSync(
     const now = Date.now();
     if (reason !== "manual" && box.issue === "signin") return;
     if (reason === "timer" || reason === "focus") {
+      const interval = reason === "focus" ? RETURN_MS : INBOX_MS;
+      const due = box.issue ? box.retryAt : box.started + interval;
       // Hidden windows tick about once a minute. A tick that lands just short of the
-      // interval has to count, or the check waits for another whole minute.
-      const interval = reason === "focus" ? RETURN_MS : INBOX_MS - TICK_MS / 2;
-      if (box.issue ? now < box.retryAt : now - box.started < interval) return;
+      // due time has to count, or the check waits for another whole minute.
+      const early = reason === "timer" ? TICK_MS / 2 : 0;
+      if (now + early < due) return;
     }
     const full = reason === "manual" || reason === "online" || now >= box.fullDue;
     const publish = () => {

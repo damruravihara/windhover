@@ -12,7 +12,6 @@ function measureIdle(pid, minimized = false) {
   const counters = String.raw`
     $ErrorActionPreference = "Stop"
     $ids = @([int]$env:WINDHOVER_BENCH_PID)
-    $window = (Get-Process -Id $ids[0]).MainWindowHandle
     Add-Type -Name BenchWindow -Namespace Windhover -MemberDefinition @'
       [System.Runtime.InteropServices.DllImport("user32.dll")]
       public static extern bool IsIconic(System.IntPtr handle);
@@ -22,12 +21,23 @@ function measureIdle(pid, minimized = false) {
       public static extern System.IntPtr FindWindowEx(System.IntPtr parent, System.IntPtr after, string name, string title);
       [System.Runtime.InteropServices.DllImport("user32.dll")]
       public static extern bool ShowWindowAsync(System.IntPtr handle, int command);
+      [System.Runtime.InteropServices.DllImport("user32.dll")]
+      public static extern uint GetWindowThreadProcessId(System.IntPtr handle, out uint process);
 '@
+    # Not MainWindowHandle: that is whichever window is on top, and once the
+    # app is minimized it can be a helper window of the same process.
+    $window = [IntPtr]::Zero
+    do {
+      $window = [Windhover.BenchWindow]::FindWindowEx([IntPtr]::Zero, $window, "Tauri Window", [NullString]::Value)
+      $owner = [uint32]0
+      [void][Windhover.BenchWindow]::GetWindowThreadProcessId($window, [ref]$owner)
+    } while ($window -ne [IntPtr]::Zero -and $owner -ne $ids[0])
+    if ($window -eq [IntPtr]::Zero) { throw "The Windhover window was not found." }
     $minimized = $env:WINDHOVER_MINIMIZED -eq "1"
     # CDP focus emulation can keep document.hidden false while the child is hidden.
     $child = [Windhover.BenchWindow]::FindWindowEx($window, [IntPtr]::Zero, "WRY_WEBVIEW", $null)
     function Assert-WindowState {
-      if ($window -eq [IntPtr]::Zero -or [Windhover.BenchWindow]::IsIconic($window) -ne $minimized) {
+      if ([Windhover.BenchWindow]::IsIconic($window) -ne $minimized) {
         throw "Window state changed. Leave Windhover untouched during the benchmark."
       }
       if ($child -eq [IntPtr]::Zero -or [Windhover.BenchWindow]::IsWindowVisible($child) -eq $minimized) {

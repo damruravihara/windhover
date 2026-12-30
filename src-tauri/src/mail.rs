@@ -4,6 +4,7 @@ use crate::models::{Account, Attachment, Contact, IncomingMessage, OutgoingAttac
 use crate::text::{make_snippet, plain_to_html, strip_html_text};
 use base64::Engine as _;
 use chrono::Utc;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use lettre::message::header::ContentType;
 use lettre::message::{
     Attachment as LettreAttachment, Mailbox, Message, MessageBuilder, MultiPart,
@@ -13,6 +14,9 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 use mailparse::{DispositionType, MailHeaderMap, ParsedMail};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
+use std::future::Future;
+use std::io;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -95,6 +99,8 @@ pub fn inline_images(raw: &[u8], ids: &[String]) -> AppResult<InlineImages> {
 }
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long one address may stay silent before the next is tried as well.
+const NEXT_ADDRESS_DELAY: Duration = Duration::from_millis(250);
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(35);
 /// Long enough for 20 MB of files on a slow line. Giving up too early would
 /// invite a second copy of a message that did go out.
@@ -181,6 +187,54 @@ fn mail_error(context: &str, error: impl std::fmt::Display) -> AppError {
     AppError::Mail(format!("{context}: {error}"))
 }
 
+/// Alternates IPv6 and IPv4, starting with the kind the system prefers.
+fn alternate_families(addresses: impl Iterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    let mut addresses = addresses.peekable();
+    let ipv6_first = addresses.peek().is_some_and(SocketAddr::is_ipv6);
+    let (preferred, other): (Vec<_>, Vec<_>) =
+        addresses.partition(|address| address.is_ipv6() == ipv6_first);
+    let mut other = other.into_iter();
+    let mut ordered = Vec::new();
+    for address in preferred {
+        ordered.push(address);
+        ordered.extend(other.next());
+    }
+    ordered.extend(other);
+    ordered
+}
+
+/// Returns the first connection to succeed. A silent address can take longer to
+/// fail than the whole connection may last, so the others cannot wait for it.
+async fn first_connected<T, F>(
+    addresses: Vec<SocketAddr>,
+    connect: impl Fn(SocketAddr) -> F,
+) -> io::Result<T>
+where
+    F: Future<Output = io::Result<T>>,
+{
+    let mut waiting = addresses.into_iter();
+    let mut attempts = FuturesUnordered::new();
+    let mut failure = io::Error::new(io::ErrorKind::NotFound, "the server has no address");
+    loop {
+        if let Some(address) = waiting.next() {
+            attempts.push(connect(address));
+        }
+        tokio::select! {
+            finished = attempts.next() => match finished {
+                Some(Ok(connection)) => return Ok(connection),
+                Some(Err(error)) => failure = error,
+                None => return Err(failure),
+            },
+            _ = tokio::time::sleep(NEXT_ADDRESS_DELAY), if waiting.len() > 0 => {}
+        }
+    }
+}
+
+async fn connect_tcp(host: &str, port: u16) -> io::Result<TcpStream> {
+    let addresses = tokio::net::lookup_host((host, port)).await?;
+    first_connected(alternate_families(addresses), TcpStream::connect).await
+}
+
 pub async fn connect_imap(
     host: &str,
     port: u16,
@@ -194,7 +248,7 @@ pub async fn connect_imap(
         ));
     }
 
-    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((host, port)))
+    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, connect_tcp(host, port))
         .await
         .map_err(|_| AppError::Mail(format!("Timed out connecting to {host}:{port}.")))?
         .map_err(|e| mail_error("Could not connect to the IMAP server", e))?;
@@ -757,6 +811,64 @@ mod tests {
         .expect("the handshake finishes")
         .is_ok();
         (signed_in, server.await.unwrap())
+    }
+
+    fn addresses(list: &[&str]) -> Vec<SocketAddr> {
+        list.iter()
+            .map(|address| address.parse().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn server_addresses_alternate_between_ipv6_and_ipv4() {
+        let ordered = |list: &[&str]| alternate_families(addresses(list).into_iter());
+        assert_eq!(
+            ordered(&["[::1]:1", "[::2]:1", "[::3]:1", "1.1.1.1:1", "2.2.2.2:1"]),
+            addresses(&["[::1]:1", "1.1.1.1:1", "[::2]:1", "2.2.2.2:1", "[::3]:1"])
+        );
+        assert_eq!(
+            ordered(&["1.1.1.1:1", "[::1]:1", "[::2]:1"]),
+            addresses(&["1.1.1.1:1", "[::1]:1", "[::2]:1"])
+        );
+        let single = ["1.1.1.1:1", "2.2.2.2:1"];
+        assert_eq!(ordered(&single), addresses(&single));
+        assert!(ordered(&[]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_silent_server_address_does_not_block_the_next_one() {
+        let connect = |address: SocketAddr| async move {
+            if address.is_ipv6() {
+                std::future::pending::<()>().await;
+            }
+            Ok(address)
+        };
+        let race = first_connected(addresses(&["[::1]:1", "1.1.1.1:1"]), connect);
+        let connected = tokio::time::timeout(Duration::from_secs(10), race).await;
+        assert_eq!(connected.unwrap().unwrap(), addresses(&["1.1.1.1:1"])[0]);
+    }
+
+    #[tokio::test]
+    async fn refused_server_addresses_are_skipped_and_reported() {
+        let refuse = |address: SocketAddr| async move {
+            if address.port() == 1 {
+                return Err(io::Error::from(io::ErrorKind::ConnectionRefused));
+            }
+            Ok(address)
+        };
+        // Forty waits of a quarter second would take ten seconds.
+        let mut list = vec!["1.1.1.1:1"; 40];
+        list.push("2.2.2.2:2");
+        let race = first_connected(addresses(&list), refuse);
+        let connected = tokio::time::timeout(Duration::from_secs(5), race).await;
+        assert_eq!(connected.unwrap().unwrap().port(), 2);
+
+        let refused = first_connected(addresses(&["1.1.1.1:1", "[::1]:1"]), refuse).await;
+        assert_eq!(
+            refused.unwrap_err().kind(),
+            io::ErrorKind::ConnectionRefused
+        );
+        assert!(first_connected(Vec::new(), refuse).await.is_err());
     }
 
     #[tokio::test]

@@ -158,3 +158,5 @@ A theme is a set of 38 colors for light and for dark, applied as CSS variables. 
 | Uploading or downloading one whole message | 4 minutes |
 | Sending | 60 seconds to connect, 5 minutes in total |
 | Waiting for the Microsoft sign-in | 5 minutes |
+
+The IMAP connection limit covers every address of the server. If one stays silent for a quarter of a second, `connect_imap` tries the next as well, alternating IPv6 and IPv4, and keeps the first that answers. A network with broken IPv6 can still reach its mail over IPv4.

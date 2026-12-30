@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Account, SyncReport } from "../types";
 import { api, errorMessage } from "./api";
 
+const TICK_MS = 10_000;
 const INBOX_MS = 2 * 60_000;
 const FULL_MS = 15 * 60_000;
 const RETURN_MS = 30_000;
@@ -51,7 +52,9 @@ export function useMailboxSync(
     const now = Date.now();
     if (reason !== "manual" && box.issue === "signin") return;
     if (reason === "timer" || reason === "focus") {
-      const interval = reason === "focus" ? RETURN_MS : INBOX_MS;
+      // Hidden windows tick about once a minute. A tick that lands just short of the
+      // interval has to count, or the check waits for another whole minute.
+      const interval = reason === "focus" ? RETURN_MS : INBOX_MS - TICK_MS / 2;
       if (box.issue ? now < box.retryAt : now - box.started < interval) return;
     }
     const full = reason === "manual" || reason === "online" || now >= box.fullDue;
@@ -125,7 +128,7 @@ export function useMailboxSync(
       setOffline(false);
       run("online");
     };
-    const timer = window.setInterval(() => run("timer"), 10_000);
+    const timer = window.setInterval(() => run("timer"), TICK_MS);
     window.addEventListener("focus", focus);
     window.addEventListener("offline", disconnect);
     window.addEventListener("online", reconnect);

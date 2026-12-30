@@ -579,6 +579,36 @@ await quiet.waitForFunction(
 await quiet.context().close();
 pass("the Inbox is checked every two minutes, announces new mail and opens it from there");
 
+// A hidden window's timers run about once a minute and can land just short of it.
+const hidden = await openApp();
+await hidden.clock.install();
+await hidden.addInitScript(() => {
+  document.hasFocus = () => false;
+  const real = window.setInterval;
+  window.setInterval = (run, ms, ...rest) => real(run, ms === 10_000 ? 59_900 : ms, ...rest);
+});
+await hidden.goto(baseUrl, { waitUntil: "networkidle" });
+await ready(hidden);
+const checks = () => hooks(hidden, () => window.windhoverTest.syncs.length);
+// Start from a check made by the timer, which is when the interval is exact.
+const opening = await checks();
+for (let tick = 0; tick < 4 && (await checks()) === opening; tick++) {
+  await hidden.clock.runFor(59_900);
+}
+const counts = [await checks()];
+assert.equal(counts[0], opening + 1, "the timer made a check");
+for (let tick = 0; tick < 6; tick++) {
+  await hidden.clock.runFor(59_900);
+  counts.push(await checks());
+}
+assert.deepEqual(
+  counts.map((count) => count - counts[0]),
+  [0, 0, 1, 1, 2, 2, 3],
+  "a hidden window checks the Inbox on every second tick",
+);
+await hidden.context().close();
+pass("slowed timers in a hidden window do not delay Inbox checks");
+
 const recovery = await openApp();
 await recovery.clock.install();
 await recovery.goto(baseUrl, { waitUntil: "networkidle" });

@@ -63,7 +63,7 @@ SQLite in WAL mode, with one connection behind a mutex. The lock is never held w
 | `drafts` | Exactly what the composer held for a draft |
 | `server_removals` | Old draft copies still to be removed from the server |
 
-Search text is reduced to letters, digits and underscores in lower case before it reaches FTS5, so a search cannot contain query syntax. The two indexes that include `is_read` exist for the sidebar counts, which were about ten times slower without them.
+Search text is reduced to letters, digits and underscores in lower case before it reaches FTS5, so a search cannot contain query syntax. Matches are ranked inside the index first, and messages are then read only until the page is full, because a common word matches most of a mailbox and each row carries its bodies. Equal scores show the newest first. When many scores are equal, the dates come from an index instead of the rows. The two indexes that include `is_read` exist for the sidebar counts, which were about ten times slower without them.
 
 ## Sync
 

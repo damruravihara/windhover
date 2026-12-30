@@ -20,6 +20,11 @@ const SUMMARY_COLS: &str = "m.id, m.account_id, m.folder, m.from_name, m.from_em
     WHERE ml.message_rowid = m.rowid ORDER BY label)), '[]') AS labels_json, \
     m.accent, COALESCE(m.message_id, ''), m.in_reply_to, m.refs";
 
+/// Messages a search reads one by one before it loads every date at once.
+const MAX_SEARCH_READS: usize = 500;
+/// Answered from an index alone. The table holds the bodies in front of the date.
+const ACCOUNT_DATES: &str = "SELECT rowid, timestamp FROM messages WHERE account_id = ?1";
+
 // Keep recipient and attachment arrays out of list and search results.
 // Older malformed metadata should not prevent the rest of a page loading.
 const LIST_METADATA: &str = "CASE WHEN json_valid(m.to_json) THEN \
@@ -472,25 +477,61 @@ impl Database {
         let Some(fts_query) = build_fts_query(&request.query) else {
             return Ok(Vec::new());
         };
-        let limit = request.limit.unwrap_or(60).clamp(1, 200) as i64;
-        let sql = format!(
-            "SELECT {SUMMARY_COLS}, {LIST_METADATA}
-             FROM message_fts
-             JOIN messages m ON m.rowid = message_fts.rowid
-             WHERE message_fts MATCH ?1 AND m.account_id = ?2
-             ORDER BY bm25(message_fts, 8.0, 3.0, 2.0, 1.0), m.timestamp DESC
-             LIMIT ?3"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(
-            params![fts_query, &request.account_id, limit],
-            summary_from_row,
-        )?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row?);
+        let limit = request.limit.unwrap_or(60).clamp(1, 200) as usize;
+        // Rank inside the search index. A common word matches most of a mailbox,
+        // and reading each of those messages, bodies included, is the slow part.
+        let mut ranked: Vec<(i64, f64)> = self
+            .conn
+            .prepare(
+                "SELECT rowid, bm25(message_fts, 8.0, 3.0, 2.0, 1.0)
+                 FROM message_fts WHERE message_fts MATCH ?1",
+            )?
+            .query_map([fts_query], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        ranked.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let mut date = self
+            .conn
+            .prepare("SELECT timestamp FROM messages WHERE rowid = ?1 AND account_id = ?2")?;
+        // Many equal scores, or another account's matches, can still mean a long
+        // run of reads. Then all dates come from an index that holds no bodies.
+        let mut dates: Option<HashMap<i64, i64>> = None;
+        let mut hits: Vec<(i64, f64, i64)> = Vec::new();
+        for (reads, (rowid, score)) in ranked.into_iter().enumerate() {
+            // Equal scores show the newest first, so a tie is read to its end.
+            if hits.len() >= limit && hits.last().is_some_and(|last| last.1 != score) {
+                break;
+            }
+            if reads == MAX_SEARCH_READS {
+                dates = Some(self.account_dates(&request.account_id)?);
+            }
+            let found = match &dates {
+                Some(dates) => dates.get(&rowid).copied(),
+                None => date
+                    .query_row(params![rowid, &request.account_id], |row| row.get(0))
+                    .optional()?,
+            };
+            if let Some(timestamp) = found {
+                hits.push((rowid, score, timestamp));
+            }
         }
-        Ok(out)
+        hits.sort_by(|a, b| a.1.total_cmp(&b.1).then(b.2.cmp(&a.2)));
+        hits.truncate(limit);
+
+        let sql =
+            format!("SELECT {SUMMARY_COLS}, {LIST_METADATA} FROM messages m WHERE m.rowid = ?1");
+        let mut stmt = self.conn.prepare(&sql)?;
+        hits.iter()
+            .map(|hit| Ok(stmt.query_row([hit.0], summary_from_row)?))
+            .collect()
+    }
+
+    /// When each message of an account arrived, by row.
+    fn account_dates(&self, account_id: &str) -> AppResult<HashMap<i64, i64>> {
+        Ok(self
+            .conn
+            .prepare(ACCOUNT_DATES)?
+            .query_map([account_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn get_message(&self, id: &str) -> AppResult<MessageDetail> {
@@ -1369,6 +1410,76 @@ mod tests {
         )
         .expect("messages");
         (db, id)
+    }
+
+    /// Search ranks in the index before it reads messages. That must give what
+    /// sorting every match would, for few matches and for a mailbox full of them.
+    #[test]
+    fn search_ranking_matches_a_full_sort() {
+        let mut db = Database::open_in_memory().unwrap();
+        let mut second = account_input();
+        second.email = "other@example.test".into();
+        second.username = second.email.clone();
+        let accounts = [account_input(), second].map(|input| db.add_account(&input).unwrap().id);
+        for (index, account) in accounts.iter().enumerate() {
+            let first = index as u32 * 10_000;
+            let mail = (1..=MAX_SEARCH_READS as u32 + 200)
+                .map(|n| {
+                    // Repeats make long ties, and the dates are out of order.
+                    let mut mail = incoming(first + n, "Harbor notes", true, false);
+                    mail.body_text = format!("harbor {}", "lantern ".repeat(n as usize % 4));
+                    mail.timestamp = 1_700_000_000_000 + i64::from(n * 7_919 % 10_007);
+                    if n % 300 == 0 {
+                        mail.subject = "Rare lantern".into();
+                    }
+                    mail
+                })
+                .collect();
+            db.insert_remote(account, "INBOX", mail).unwrap();
+        }
+        for account in &accounts {
+            for query in ["harbor", "lantern", "rare", "harbor lantern", "missing"] {
+                for limit in [1, 80, 200] {
+                    let expected: Vec<String> = db
+                        .conn
+                        .prepare(
+                            "SELECT m.id FROM message_fts JOIN messages m ON m.rowid = message_fts.rowid
+                             WHERE message_fts MATCH ?1 AND m.account_id = ?2
+                             ORDER BY bm25(message_fts, 8.0, 3.0, 2.0, 1.0), m.timestamp DESC, m.rowid
+                             LIMIT ?3",
+                        )
+                        .unwrap()
+                        .query_map(
+                            params![build_fts_query(query).unwrap(), account, limit],
+                            |row| row.get(0),
+                        )
+                        .unwrap()
+                        .collect::<rusqlite::Result<_>>()
+                        .unwrap();
+                    let found: Vec<String> = db
+                        .search_messages(&SearchRequest {
+                            account_id: account.clone(),
+                            query: query.into(),
+                            limit: Some(limit),
+                        })
+                        .unwrap()
+                        .into_iter()
+                        .map(|message| message.id)
+                        .collect();
+                    assert_eq!(found, expected, "{query}, limit {limit}");
+                    assert_eq!(found.is_empty(), query == "missing");
+                }
+            }
+        }
+        let plan: String = db
+            .conn
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN {ACCOUNT_DATES}"),
+                [&accounts[0]],
+                |row| row.get("detail"),
+            )
+            .unwrap();
+        assert!(plan.contains("COVERING INDEX"), "{plan}");
     }
 
     fn message_id(db: &Database, uid: u32) -> String {

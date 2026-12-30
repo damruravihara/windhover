@@ -8,7 +8,8 @@ use crate::db::{Database, DraftUpload, Location, Pending, RemoteFlags};
 use crate::error::{AppError, AppResult};
 use crate::mail::{build_draft, parse_rfc822, COMMAND_TIMEOUT};
 use crate::models::NewMail;
-use async_imap::types::{Flag, NameAttribute};
+use async_imap::imap_proto::{AttributeValue, Response, Status};
+use async_imap::types::NameAttribute;
 use async_imap::Session;
 use base64::Engine as _;
 use futures_util::StreamExt;
@@ -256,29 +257,91 @@ fn uid_set(uids: &[u32]) -> String {
         .join(",")
 }
 
-/// Every message in the selected mailbox with its flags. Messages already
-/// marked for deletion are treated as gone.
-async fn server_flags<T: Stream>(session: &mut Session<T>) -> AppResult<HashMap<u32, RemoteFlags>> {
+/// Runs a command that lists flags. Messages already marked for deletion have
+/// none. The library ends the list without an error when the server refuses,
+/// which would look like an empty folder, so the final answer is checked here.
+async fn list_flags<T: Stream>(
+    session: &mut Session<T>,
+    command: String,
+) -> AppResult<Vec<(u32, Option<RemoteFlags>)>> {
     let context = "Could not read the folder";
-    let fetches = timed(context, session.uid_fetch("1:*", "(UID FLAGS)")).await?;
-    let mut flags = HashMap::new();
-    for fetch in drain(context, fetches).await? {
-        let Some(uid) = fetch.uid else { continue };
-        let mut state = RemoteFlags::default();
-        let mut deleted = false;
-        for flag in fetch.flags() {
-            match flag {
-                Flag::Seen => state.read = true,
-                Flag::Flagged => state.starred = true,
-                Flag::Deleted => deleted = true,
-                _ => {}
+    let id = timed(context, session.run_command(command)).await?;
+    let mut listed = Vec::new();
+    loop {
+        let response = timed(context, async { Ok(session.read_response().await?) })
+            .await?
+            .ok_or_else(|| AppError::Mail(format!("{context}: the connection was closed.")))?;
+        match response.parsed() {
+            Response::Done { tag, status, .. } if *tag == id => {
+                return match status {
+                    Status::Ok => Ok(listed),
+                    _ => Err(AppError::Mail(format!(
+                        "{context}: the server refused. Try again later."
+                    ))),
+                };
             }
-        }
-        if !deleted {
-            flags.insert(uid, state);
+            Response::Fetch(_, attributes) => {
+                let mut uid = None;
+                let mut state = RemoteFlags::default();
+                let mut deleted = false;
+                for attribute in attributes {
+                    match attribute {
+                        AttributeValue::Uid(value) => uid = Some(*value),
+                        AttributeValue::Flags(flags) => {
+                            let has = |name| flags.iter().any(|f| f.eq_ignore_ascii_case(name));
+                            state.read = has("\\Seen");
+                            state.starred = has("\\Flagged");
+                            deleted = has("\\Deleted");
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(uid) = uid {
+                    listed.push((uid, (!deleted).then_some(state)));
+                }
+            }
+            _ => {}
         }
     }
-    Ok(flags)
+}
+
+/// Every message in the selected mailbox with its flags.
+async fn all_flags<T: Stream>(session: &mut Session<T>) -> AppResult<HashMap<u32, RemoteFlags>> {
+    let listed = list_flags(session, "UID FETCH 1:* (UID FLAGS)".into()).await?;
+    Ok(present(listed))
+}
+
+/// The flags a regular check needs: the newest messages and everything cached.
+/// Listing a whole mailbox every two minutes would add up to gigabytes a day.
+async fn recent_flags<T: Stream>(
+    session: &mut Session<T>,
+    exists: u32,
+    known: &HashSet<u32>,
+) -> AppResult<HashMap<u32, RemoteFlags>> {
+    let page = PER_FOLDER as u32;
+    if exists <= page {
+        return all_flags(session).await;
+    }
+    let newest = format!("FETCH {}:* (UID FLAGS)", exists - page + 1);
+    let mut listed = list_flags(session, newest).await?;
+    let lowest = listed.iter().map(|(uid, _)| *uid).min();
+    let kept = listed.iter().filter(|(_, flags)| flags.is_some()).count();
+    let Some(lowest) = lowest.filter(|_| kept >= PER_FOLDER) else {
+        // Messages marked for deletion took up part of the page.
+        return all_flags(session).await;
+    };
+    if let Some(oldest) = known.iter().min().filter(|uid| **uid < lowest) {
+        let cached = format!("UID FETCH {oldest}:{} (UID FLAGS)", lowest - 1);
+        listed.extend(list_flags(session, cached).await?);
+    }
+    Ok(present(listed))
+}
+
+fn present(listed: Vec<(u32, Option<RemoteFlags>)>) -> HashMap<u32, RemoteFlags> {
+    listed
+        .into_iter()
+        .filter_map(|(uid, flags)| Some((uid, flags?)))
+        .collect()
 }
 
 async fn message_ids<T: Stream>(
@@ -377,12 +440,14 @@ async fn pull_folder<T: Stream>(
     // Old draft copies waiting to be removed must not come back.
     let mut leaving = lock(db)?.removals(account_id)?;
     leaving.retain(|removal| removal.mailbox == folder.name);
+    let recent = matches!(page, Page::Recent);
     let server = if mailbox.exists == 0 {
         HashMap::new()
+    } else if recent {
+        recent_flags(session, mailbox.exists, &known).await?
     } else {
-        server_flags(session).await?
+        all_flags(session).await?
     };
-    let recent = matches!(page, Page::Recent);
     if recent {
         report.changed |= lock(db)?.reconcile(account_id, folder, &server)?;
     }

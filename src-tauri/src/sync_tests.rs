@@ -509,6 +509,74 @@ async fn mail_marked_for_deletion_does_not_shorten_the_page() {
     assert_eq!(left, (100..=299).collect());
 }
 
+/// Syncs an Inbox and a Sent folder holding one message each. Returns whether it
+/// worked, and the folders opened with the moment the Inbox was announced.
+async fn sync_two_folders(refuse: &'static str, scope: Scope) -> (bool, Vec<String>) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (db, account) = test_account();
+    let db = Mutex::new(db);
+    let events = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let opened = events.clone();
+    let (client, server) = tokio::io::duplex(8192);
+    tokio::spawn(async move {
+        let mut stream = BufReader::new(server);
+        let mut line = String::new();
+        let mut folder = String::new();
+        while stream.read_line(&mut line).await.unwrap_or(0) > 0 {
+            let (tag, command) = line.trim_end().split_once(' ').unwrap();
+            let mut status = "OK done";
+            let reply = if command.starts_with("LIST") {
+                "* LIST (\\Sent) \"/\" \"Sent\"\r\n* LIST () \"/\" \"INBOX\"\r\n".into()
+            } else if let Some(name) = command.strip_prefix("SELECT ") {
+                folder = name.trim_matches('"').to_string();
+                opened.lock().unwrap().push(folder.clone());
+                if folder == refuse {
+                    status = "NO not now";
+                }
+                "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n".into()
+            } else if command.ends_with("(UID FLAGS)") {
+                "* 1 FETCH (UID 5 FLAGS ())\r\n".into()
+            } else if command.contains("BODY.PEEK[]") {
+                let raw =
+                    format!("Subject: {folder}\r\nMessage-ID: <{folder}@sender.test>\r\n\r\nHi");
+                format!(
+                    "* 1 FETCH (UID 5 FLAGS () BODY[] {{{}}}\r\n{raw})\r\n",
+                    raw.len()
+                )
+            } else {
+                String::new()
+            };
+            let reply = format!("{reply}{tag} {status}\r\n");
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            line.clear();
+        }
+    });
+    let mut session = async_imap::Client::new(client)
+        .login("me", "pass")
+        .await
+        .map_err(|(error, _)| error)
+        .unwrap();
+    let result = pull_inbox_first(&mut session, &db, &account.id, scope, || {
+        let stored = subjects(&db, &account.id, "inbox").join(",");
+        events.lock().unwrap().push(format!("ready: {stored}"));
+    })
+    .await;
+    let events = events.lock().unwrap().clone();
+    (result.is_ok(), events)
+}
+
+#[tokio::test]
+async fn the_inbox_is_announced_before_other_folders_are_opened() {
+    let everything = |refuse| sync_two_folders(refuse, Scope::Everything);
+    let shown = ["INBOX", "ready: INBOX", "Sent"].map(String::from).to_vec();
+    assert_eq!(everything("").await, (true, shown.clone()));
+    assert_eq!(everything("Sent").await, (false, shown));
+    let hidden = ["INBOX", "Sent"].map(String::from).to_vec();
+    assert_eq!(everything("INBOX").await, (false, hidden));
+    let quick = sync_two_folders("", Scope::Inbox).await;
+    assert_eq!(quick, (true, vec!["INBOX".to_string()]));
+}
+
 #[tokio::test]
 async fn a_refused_check_keeps_cached_mail() {
     for (count, refuse) in [(150, "UID FETCH 1:*"), (1000, "FETCH"), (1000, "UID FETCH")] {

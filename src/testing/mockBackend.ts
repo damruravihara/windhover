@@ -82,6 +82,8 @@ interface TestHooks {
   syncProblems: Record<string, "connection" | "signin" | "pending" | "interrupted">;
   idleChanges: boolean[];
   holdSync?: Promise<void>;
+  /** Holds a full sync after its Inbox is done. */
+  holdFolders?: Promise<void>;
   holdMessage?: Promise<void>;
   holdFiles?: Promise<void>;
   incoming: { subject: string; fromName: string }[];
@@ -548,7 +550,11 @@ export async function onOpenMessage(
   return () => {};
 }
 
-export async function syncAccount(accountId: string, inboxOnly = false): Promise<SyncReport> {
+export async function syncAccount(
+  accountId: string,
+  inboxOnly = false,
+  onInbox: () => void = () => {},
+): Promise<SyncReport> {
   hooks.syncs.push({ accountId, inboxOnly });
   const problem = hooks.syncProblems[accountId];
   if (hooks.holdSync) await hooks.holdSync;
@@ -575,6 +581,10 @@ export async function syncAccount(accountId: string, inboxOnly = false): Promise
     return { id, fromName, subject };
   });
   persist();
+  if (!inboxOnly) {
+    if (newInbox.length > 0) onInbox();
+    if (hooks.holdFolders) await hooks.holdFolders;
+  }
   if (problem === "interrupted") throw new Error("Download interrupted.");
   return {
     fetched: newInbox.length,

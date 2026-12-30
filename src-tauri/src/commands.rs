@@ -12,7 +12,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, State};
+use tauri::ipc::{Channel, JavaScriptChannelId};
+use tauri::{AppHandle, Manager, State, Webview};
 use tokio::sync::oneshot;
 
 const MICROSOFT_IMAP_HOST: &str = "outlook.office365.com";
@@ -468,17 +469,21 @@ pub async fn load_older(
 }
 
 /// Send pending changes, then bring every folder up to date, or only the Inbox
-/// for a quick check.
+/// for a quick check. `inbox_ready` hears when the Inbox can be shown before the
+/// rest is done.
 #[tauri::command]
 pub async fn sync_account(
+    webview: Webview,
     state: State<'_, AppState>,
     account_id: String,
     inbox_only: Option<bool>,
+    inbox_ready: Option<JavaScriptChannelId>,
 ) -> Result<SyncReport, crate::error::SyncFailure> {
     let scope = match inbox_only {
         Some(true) => sync::Scope::Inbox,
         _ => sync::Scope::Everything,
     };
+    let inbox_ready: Option<Channel<()>> = inbox_ready.map(|id| id.channel_on(webview));
     let state = state.inner();
     let lock = account_lock(state, &account_id);
     let _running = lock.lock().await;
@@ -494,7 +499,12 @@ pub async fn sync_account(
         logout(session).await;
         session = connect(state, &account).await?;
     }
-    let pulled = sync::pull(&mut session, &state.db, &account.id, scope).await;
+    let pulled = sync::pull_inbox_first(&mut session, &state.db, &account.id, scope, || {
+        if let Some(channel) = &inbox_ready {
+            let _ = channel.send(());
+        }
+    })
+    .await;
     logout(session).await;
     let pulled = pulled?;
 

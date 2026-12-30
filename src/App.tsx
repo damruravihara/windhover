@@ -318,7 +318,13 @@ export default function App() {
   const { status, syncNow } = useMailboxSync(
     accounts,
     activeAccountId,
-    (account, report, reason) => {
+    (account, reason) => {
+      if (account.id !== activeAccountIdRef.current) return;
+      void refreshCounts(account.id);
+      quietListRef.current = reason !== "manual" && reason !== "startup";
+      setListRefresh((value) => value + 1);
+    },
+    (account, report, reason, inboxShown) => {
       const active = account.id === activeAccountIdRef.current;
       const manual = reason === "manual";
       const startup = reason === "startup" && active;
@@ -329,7 +335,8 @@ export default function App() {
       if (active && (manual || startup || report.changed)) {
         void refreshCounts(account.id);
         // Recovery must not open and mark a newly arrived message as read.
-        quietListRef.current = !manual && !startup;
+        // Nor may the end of a sync, if the Inbox was shown while it ran.
+        quietListRef.current = inboxShown || (!manual && !startup);
         setListRefresh((value) => value + 1);
       }
       if (manual || startup) {
@@ -1280,7 +1287,8 @@ export default function App() {
               filter={filter}
               query={query}
               searchTerm={searchTerm}
-              loading={loadingList}
+              // A mailbox that never finished syncing is not empty yet.
+              loading={loadingList || (status.running && lastSyncedAt === null && !searchTerm)}
               moreCached={moreCached}
               historyEnd={historyEnd}
               loadingOlder={loadingOlder}

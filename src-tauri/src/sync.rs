@@ -512,6 +512,18 @@ pub async fn pull<T: Stream>(
     account_id: &str,
     scope: Scope,
 ) -> AppResult<PullReport> {
+    pull_inbox_first(session, db, account_id, scope, || {}).await
+}
+
+/// Like `pull`, and calls `inbox_ready` when the Inbox has something new to show
+/// and other folders are still to come. They can take much longer.
+pub async fn pull_inbox_first<T: Stream>(
+    session: &mut Session<T>,
+    db: &Mutex<Database>,
+    account_id: &str,
+    scope: Scope,
+    inbox_ready: impl Fn(),
+) -> AppResult<PullReport> {
     let mut folders = list_folders(session).await?;
     let changed = lock(db)?.save_folders(account_id, &folders)?;
     match scope {
@@ -526,10 +538,12 @@ pub async fn pull<T: Stream>(
     let mut first_error = None;
     for folder in &folders {
         // One folder the server will not open must not stop the others.
-        if let Err(error) =
-            pull_folder(session, db, account_id, folder, &mut report, Page::Recent).await
-        {
-            first_error.get_or_insert(error);
+        match pull_folder(session, db, account_id, folder, &mut report, Page::Recent).await {
+            Ok(_) if folder.role == "inbox" && folders.len() > 1 && report.changed => inbox_ready(),
+            Ok(_) => {}
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
         }
     }
     match first_error {

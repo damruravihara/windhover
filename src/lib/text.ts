@@ -12,31 +12,47 @@ const BLOCKS = new Set([
 /** Readable text with its line breaks. The parsed document is inert. */
 export function htmlToText(html: string): string {
   const source = new DOMParser().parseFromString(html, "text/html");
-  let text = "";
+  // Finished lines stay apart from the open one. Looking back over all the
+  // text at every element froze the app on long messages.
+  const lines: string[] = [];
+  let line = "";
+  let atGap = true; // The open line is empty or ends in a space.
+  const endLine = () => {
+    lines.push(line.trimEnd());
+    line = "";
+    atGap = true;
+  };
   const newLine = () => {
-    text = text.replace(/[ \t]+$/, "");
-    if (text && !text.endsWith("\n")) text += "\n";
+    if (line.trim()) endLine();
   };
   const walk = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
       const words = (node.textContent ?? "").replace(/[\s\u00a0]+/g, " ");
-      text += /(^|\s)$/.test(text) ? words.trimStart() : words;
+      const added = atGap ? words.trimStart() : words;
+      if (added) {
+        line += added;
+        atGap = added.endsWith(" ");
+      }
       return;
     }
     if (!(node instanceof Element) || HIDDEN.has(node.tagName)) return;
     if (node.tagName === "BR") {
-      text = `${text.replace(/[ \t]+$/, "")}\n`;
+      endLine();
       return;
     }
     const block = BLOCKS.has(node.tagName);
     if (block) newLine();
     node.childNodes.forEach(walk);
     if (block) newLine();
-    if (node.tagName === "P" && !text.endsWith("\n\n")) text += "\n";
-    if ((node.tagName === "TD" || node.tagName === "TH") && !/\s$/.test(text)) text += " ";
+    if (node.tagName === "P" && lines.at(-1) !== "") endLine();
+    if ((node.tagName === "TD" || node.tagName === "TH") && !atGap) {
+      line += " ";
+      atGap = true;
+    }
   };
   walk(source.body);
-  return text.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  endLine();
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** The message as plain text. Text taken from HTML for search has no lines. */

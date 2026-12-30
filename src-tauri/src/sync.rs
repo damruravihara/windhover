@@ -21,7 +21,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 /// How many of the newest messages of each folder are downloaded.
 pub const PER_FOLDER: usize = 200;
-const CHUNK: usize = 20;
+/// How many messages are looked at together. Their size decides how many are
+/// then downloaded together.
+const CHUNK: usize = 100;
 /// Whole messages can be 25 MB or more, so moving one gets longer.
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(240);
 
@@ -473,23 +475,25 @@ async fn pull_folder<T: Stream>(
         if chunk.is_empty() {
             continue;
         }
-        let mut messages = download::chunk(session, &chunk, &server).await?;
-        messages.retain(|message| {
-            !leaving
-                .iter()
-                .any(|removal| removal.message_id == message.message_id)
-        });
-        for message in &mut messages {
-            message.folder = folder.key();
-        }
-        report.fetched += messages.len();
-        let added = lock(db)?.insert_remote(account_id, &folder.name, messages)?;
-        report.new_messages += added.len();
-        report.changed |= !added.is_empty();
-        if recent && folder.role == "inbox" && seen_before {
-            report
-                .new_inbox
-                .extend(added.into_iter().filter(|message| message.unread));
+        for batch in download::prepare(session, &chunk).await? {
+            let mut messages = download::batch(session, batch, &server).await?;
+            messages.retain(|message| {
+                !leaving
+                    .iter()
+                    .any(|removal| removal.message_id == message.message_id)
+            });
+            for message in &mut messages {
+                message.folder = folder.key();
+            }
+            report.fetched += messages.len();
+            let added = lock(db)?.insert_remote(account_id, &folder.name, messages)?;
+            report.new_messages += added.len();
+            report.changed |= !added.is_empty();
+            if recent && folder.role == "inbox" && seen_before {
+                report
+                    .new_inbox
+                    .extend(added.into_iter().filter(|message| message.unread));
+            }
         }
     }
     Ok(next)

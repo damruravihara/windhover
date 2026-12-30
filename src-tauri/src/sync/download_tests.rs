@@ -169,3 +169,141 @@ async fn selective_sync_transfer() {
 async fn only_incomplete_message_is_retried() {
     sync_pair(32, true).await;
 }
+
+/// Downloads messages whose text has the given declared sizes, oldest first.
+/// A size of 0 stands for a message with a file whose parts the server leaves out.
+/// The server hangs up instead of answering body request number `lost`. Returns
+/// whether it worked, the UIDs of each body request, and the UIDs stored.
+async fn download_sizes(
+    sizes: Vec<Option<u64>>,
+    lost: usize,
+) -> (bool, Vec<Vec<u32>>, HashSet<u32>) {
+    let (mut db, account) = test_account();
+    let folders = classify(&[listed("INBOX", vec![])]);
+    db.save_folders(&account.id, &folders).unwrap();
+    let db = Mutex::new(db);
+    let (client, server) = tokio::io::duplex(65536);
+    let task = tokio::spawn(async move {
+        let mut stream = BufReader::new(server);
+        let mut line = String::new();
+        let mut requests: Vec<Vec<u32>> = Vec::new();
+        while stream.read_line(&mut line).await.unwrap_or(0) > 0 {
+            let (tag, command) = line.trim_end().split_once(' ').unwrap();
+            let count = sizes.len() as u32;
+            let uids = || -> Vec<u32> {
+                let set = command.split(' ').nth(2).unwrap();
+                set.split(',').map(|uid| uid.parse().unwrap()).collect()
+            };
+            let reply: String = if command.starts_with("SELECT") {
+                format!("* {count} EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n")
+            } else if command.ends_with("(UID FLAGS)") {
+                (1..=count)
+                    .map(|uid| format!("* {uid} FETCH (UID {uid} FLAGS ())\r\n"))
+                    .collect()
+            } else if command.ends_with("(UID BODYSTRUCTURE)") {
+                uids()
+                    .into_iter()
+                    .filter_map(|uid| Some((uid, sizes[uid as usize - 1]?)))
+                    .map(|(uid, size)| match size {
+ 0 => structure(uid, 9_000_000),
+ _ => format!("* {uid} FETCH (UID {uid} BODYSTRUCTURE (\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" {size} 1))\r\n"),
+ })
+                    .collect()
+            } else if command.contains("BODY.PEEK[]") {
+                requests.push(uids());
+                if requests.len() == lost {
+                    return requests;
+                }
+                uids()
+                    .into_iter()
+                    .map(|uid| {
+                        let raw =
+                            format!("Subject: s{uid}\r\nMessage-ID: <{uid}@sender.test>\r\n\r\nHi");
+                        format!(
+                            "* {uid} FETCH (UID {uid} FLAGS () BODY[] {})\r\n",
+                            literal(&raw)
+                        )
+                    })
+                    .collect()
+            } else {
+                String::new()
+            };
+            let reply = format!("{reply}{tag} OK done\r\n");
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            line.clear();
+        }
+        requests
+    });
+    let mut session = async_imap::Client::new(client)
+        .login("me", "fixture")
+        .await
+        .unwrap();
+    let mut report = PullReport::default();
+    let result = pull_folder(
+        &mut session,
+        &db,
+        &account.id,
+        &folders[0],
+        &mut report,
+        Page::Recent,
+    )
+    .await;
+    drop(session);
+    let stored = db
+        .lock()
+        .unwrap()
+        .enter_folder(&account.id, &folders[0], Some(7))
+        .unwrap();
+    (result.is_ok(), task.await.unwrap(), stored)
+}
+
+const MIB: u64 = 1024 * 1024;
+
+#[tokio::test]
+async fn small_messages_are_downloaded_together() {
+    let (done, requests, stored) = download_sizes(vec![Some(40_000); 150], 0).await;
+    assert!(done);
+    let counts: Vec<_> = requests.iter().map(Vec::len).collect();
+    assert_eq!(counts, [100, 50]);
+    assert_eq!(stored.len(), 150);
+}
+
+#[tokio::test]
+async fn large_messages_are_split_and_a_lost_connection_keeps_finished_batches() {
+    let large = vec![Some(3 * MIB); 5];
+    let (done, requests, stored) = download_sizes(large.clone(), 0).await;
+    assert!(done);
+    assert_eq!(requests, [vec![5, 4], vec![3, 2], vec![1]]);
+    assert_eq!(stored.len(), 5);
+
+    let (done, _, stored) = download_sizes(large, 2).await;
+    assert!(!done);
+    assert_eq!(stored, HashSet::from([5, 4]));
+}
+
+#[tokio::test]
+async fn a_message_over_the_limit_or_of_unknown_size_is_still_downloaded() {
+    let small = Some(1000);
+    let mixed = vec![small, small, Some(50 * MIB), small, small];
+    let (done, requests, stored) = download_sizes(mixed, 0).await;
+    assert!(done);
+    assert_eq!(requests, [vec![5, 4], vec![3], vec![2, 1]]);
+    assert_eq!(stored.len(), 5);
+
+    let (done, requests, stored) = download_sizes(vec![None; 50], 0).await;
+    assert!(done);
+    let counts: Vec<_> = requests.iter().map(Vec::len).collect();
+    assert_eq!(counts, [20, 20, 10]);
+    assert_eq!(stored.len(), 50);
+}
+
+#[tokio::test]
+async fn whole_messages_with_files_are_not_all_requested_at_once() {
+    let mut sizes = vec![Some(0); 50];
+    sizes.extend([Some(1000); 10]);
+    let (done, requests, stored) = download_sizes(sizes, 0).await;
+    assert!(done);
+    let counts: Vec<_> = requests.iter().map(Vec::len).collect();
+    assert_eq!(counts, [10, 20, 20, 10]);
+    assert_eq!(stored.len(), 60);
+}

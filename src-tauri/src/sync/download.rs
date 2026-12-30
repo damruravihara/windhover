@@ -8,6 +8,23 @@ use async_imap::types::Fetch;
 use async_imap::Session;
 use std::collections::HashMap;
 
+/// How much text one request may ask for. It bounds both the memory a download
+/// takes and what a lost connection throws away.
+const BATCH_BYTES: u64 = 8 * 1024 * 1024;
+/// How many whole messages to request together when their size is unknown, or
+/// includes files that were meant to be left out.
+const WHOLE: usize = 20;
+/// Stands in for a size the server did not give, so few of those go together.
+const UNKNOWN_BYTES: u64 = BATCH_BYTES / WHOLE as u64;
+
+/// A message to download, and which of its parts to ask for. Without parts the
+/// whole message is requested.
+pub(super) struct Wanted {
+    uid: u32,
+    parts: Option<Vec<Leaf>>,
+    bytes: u64,
+}
+
 #[derive(Eq, Hash, PartialEq)]
 struct Leaf {
     path: Vec<u32>,
@@ -76,18 +93,40 @@ pub(super) fn paths(body: &BodyStructure<'_>) -> Option<Vec<(Vec<u32>, u32)>> {
     )
 }
 
-fn layout(body: &BodyStructure<'_>) -> Option<Vec<Leaf>> {
+/// The parts to ask for, if not the whole message, and how large the text is.
+fn layout(body: &BodyStructure<'_>) -> Option<(Option<Vec<Leaf>>, u64)> {
     let mut leaves = Vec::new();
     plan(body, &mut Vec::new(), &mut leaves)?;
+    let text = leaves.iter().filter(|(part, _)| part.body);
+    let bytes = text.map(|(_, octets)| u64::from(*octets)).sum();
     // Sizes vary per message and must not split otherwise identical batches.
     let mut leaves: Vec<_> = leaves.into_iter().map(|(leaf, _)| leaf).collect();
     // Whole-message fetch is cheaper when every part is readable text.
     if leaves.iter().all(|part| part.body) {
-        return None;
+        return Some((None, bytes));
     }
     // For a single file the top-level header already contains its metadata.
     leaves.retain(|part| !part.path.is_empty());
-    Some(leaves)
+    Some((Some(leaves), bytes))
+}
+
+/// Splits messages into batches, in order. One message may exceed the limit.
+fn split(wanted: Vec<Wanted>) -> Vec<Vec<Wanted>> {
+    let mut batches: Vec<Vec<Wanted>> = Vec::new();
+    let mut room = 0;
+    for message in wanted {
+        match batches.last_mut() {
+            Some(batch) if message.bytes <= room => {
+                room -= message.bytes;
+                batch.push(message);
+            }
+            _ => {
+                room = BATCH_BYTES.saturating_sub(message.bytes);
+                batches.push(vec![message]);
+            }
+        }
+    }
+    batches
 }
 
 fn query(leaves: &[Leaf]) -> Option<String> {
@@ -142,25 +181,39 @@ async fn fetch<T: Stream>(
     drain(context, stream).await
 }
 
-pub(super) async fn chunk<T: Stream>(
+/// Looks at how messages are built and splits them into batches to download.
+pub(super) async fn prepare<T: Stream>(
     session: &mut Session<T>,
     uids: &[u32],
-    server: &HashMap<u32, RemoteFlags>,
-) -> AppResult<Vec<IncomingMessage>> {
+) -> AppResult<Vec<Vec<Wanted>>> {
     let structures = fetch(session, uids, "(UID BODYSTRUCTURE)").await?;
-    // Group matching layouts so a page of similar messages takes one body request.
-    let mut groups: HashMap<Vec<Leaf>, Vec<u32>> = HashMap::new();
-    for &uid in uids {
-        if let Some(parts) = structures
+    let wanted = uids.iter().map(|&uid| {
+        let (parts, bytes) = structures
             .iter()
             .filter(|reply| reply.uid == Some(uid))
             .find_map(Fetch::bodystructure)
             .and_then(layout)
-        {
-            groups.entry(parts).or_default().push(uid);
+            .unwrap_or((None, UNKNOWN_BYTES));
+        Wanted { uid, parts, bytes }
+    });
+    Ok(split(wanted.collect()))
+}
+
+pub(super) async fn batch<T: Stream>(
+    session: &mut Session<T>,
+    wanted: Vec<Wanted>,
+    server: &HashMap<u32, RemoteFlags>,
+) -> AppResult<Vec<IncomingMessage>> {
+    let uids: Vec<u32> = wanted.iter().map(|message| message.uid).collect();
+    let mut readable = Vec::new();
+    // Group matching layouts so a page of similar messages takes one body request.
+    let mut groups: HashMap<Vec<Leaf>, Vec<u32>> = HashMap::new();
+    for message in wanted {
+        match message.parts {
+            Some(parts) => groups.entry(parts).or_default().push(message.uid),
+            None => readable.push(message.uid),
         }
     }
-    drop(structures);
     let mut messages = HashMap::new();
     for (parts, group) in groups {
         let Some(request) = query(&parts) else {
@@ -175,13 +228,14 @@ pub(super) async fn chunk<T: Stream>(
     }
 
     // Missing structures or sections must not leave a partial body in the offline index.
-    let whole: Vec<u32> = uids
+    let missing: Vec<u32> = uids
         .iter()
         .copied()
-        .filter(|uid| !messages.contains_key(uid))
+        .filter(|uid| !messages.contains_key(uid) && !readable.contains(uid))
         .collect();
-    if !whole.is_empty() {
-        for reply in fetch(session, &whole, "(UID FLAGS BODY.PEEK[])").await? {
+    let requests = std::iter::once(&readable[..]).chain(missing.chunks(WHOLE));
+    for whole in requests.filter(|uids| !uids.is_empty()) {
+        for reply in fetch(session, whole, "(UID FLAGS BODY.PEEK[])").await? {
             let (Some(uid), Some(raw)) = (reply.uid, reply.body()) else {
                 continue;
             };

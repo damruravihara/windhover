@@ -115,6 +115,8 @@ The reader keeps its background mounted across selections. The message ID contro
 
 After each sanitization attempt, the reader clears DOMPurify's diagnostic list of removed elements and attributes. Otherwise the shared sanitizer can keep discarded nodes and their document alive while the message stays open. The reader uses only the sanitized output.
 
+DOMPurify returns its cleaned document instead of a string, so opening a message does not write out and parse the whole body a second time. Links, tables and images are then adjusted in that document before it becomes the HTML that is shown. The document must be inert: in a live one, images start loading before they can be blocked. DOMPurify copies its result into the live page if `shadowroot` attributes are allowed, so they must stay off the list. Cleaning stops with an error if the document is live.
+
 Mail is untrusted input, so it passes several layers:
 
 1. **Cleaning.** `sanitize.ts` uses DOMPurify to remove scripts, forms, frames and media. Links other than web and mail links lose their target.

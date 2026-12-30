@@ -49,6 +49,8 @@ Run `cargo test --manifest-path src-tauri/Cargo.toml --lib selective_attachment_
 
 To compare embedded image transfers, run `cargo test --manifest-path src-tauri/Cargo.toml --lib selective_image_transfer -- --nocapture`. An in-memory IMAP server serves the same generated message through both paths. The test checks that the decoded images match and reports FETCH response bytes, excluding login and mailbox selection. It does not measure network latency or memory use.
 
+Run `node scripts/bench-html.mjs` to measure how the reader cleans large generated messages in Google Chrome, one plain and one designed. It reports the text passed through the HTML parser and serializer, the time taken, and the DOM nodes and memory in use before garbage collection. The character counts repeat exactly. The time and memory vary, so close other work first. To compare with an earlier version, save a copy of its `src/lib/sanitize.ts` and add `--source path/to/copy.ts`. This excludes layout and painting.
+
 ### Windows resource benchmarks
 
 Run `npm run bench:resources` after building the interface. It runs two release tests in separate Windows processes so each has an independent peak working set. Each process includes a simulated IMAP server connected through an in-memory stream. The sync case imports generated mail into in-memory SQLite. The attachment case streams a large file through the download, decode, cache and file-writing path, then releases the cache. It leaves the external viewer closed. The report includes the working set before and after each operation, the process peak and the memory remaining above the starting point after cache release.

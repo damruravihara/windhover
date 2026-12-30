@@ -67,6 +67,64 @@ assert.equal(retained.value, 0);
 await retention.context().close();
 pass("the reader releases discarded form fields while keeping the message visible");
 
+// Cleaning reuses the sanitizer's document. Its images must never load early,
+// and its shape must survive what the second parse used to repair.
+const cleaning = await openApp();
+const trackerRequests = [];
+await cleaning.route("https://tracker.test/**", (route) => {
+  trackerRequests.push(route.request().url());
+  return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg"/>' });
+});
+await cleaning.addInitScript(() => {
+  window.messageParses = 0;
+  const parse = DOMParser.prototype.parseFromString;
+  DOMParser.prototype.parseFromString = function (input, type) {
+    if (String(input).includes("parse-marker")) window.messageParses += 1;
+    return parse.call(this, input, type);
+  };
+});
+await cleaning.goto(baseUrl);
+await ready(cleaning);
+await cleaning.evaluate(() => {
+  const state = JSON.parse(localStorage.getItem("windhover.mock.v1"));
+  const bodies = {
+    "demo-002":
+      '<body is="x-page"><p is="x-line" class="app" id="root">parse-marker</p>' +
+      '<img src="https://tracker.test/plain" srcset="https://tracker.test/set 2x" onerror="window.hacked = true">' +
+      '<svg><style><img src="https://tracker.test/svg" onerror="window.hacked = true"></style></svg>' +
+      '<noscript><p title="</noscript><img src=https://tracker.test/noscript>"></noscript>' +
+      '<a href="javascript:window.hacked = true">bad link</a></body>',
+    "demo-003": '<html><head><style>p { color: red }</style></head><frameset><frame src="https://tracker.test/frame"></frameset></html>',
+    "demo-004": "<style>p { color: red }</style><p>Long message</p>" + "<br>".repeat(200_000),
+  };
+  for (const message of state.messages) message.bodyHtml = bodies[message.id] ?? message.bodyHtml;
+  localStorage.setItem("windhover.mock.v1", JSON.stringify(state));
+});
+await cleaning.reload();
+await ready(cleaning);
+await cleaning.evaluate(() => { window.messageParses = 0; });
+await openRow(cleaning, "demo-002");
+const cleaned = cleaning.locator(".email-content");
+await cleaned.getByText("parse-marker").waitFor();
+assert.equal(await cleaning.evaluate(() => window.messageParses), 1);
+assert.equal(await cleaned.locator("[class], [id], [onerror], [srcset], img[src], svg, a[href]").count(), 0);
+assert.equal(await cleaning.evaluate(() => window.hacked), undefined);
+assert.deepEqual(trackerRequests, []);
+await cleaning.getByRole("button", { name: "Show images" }).click();
+await cleaned.locator('img[src="https://tracker.test/plain"]').scrollIntoViewIfNeeded();
+for (let wait = 0; wait < 50 && trackerRequests.length < 2; wait += 1) await cleaning.waitForTimeout(100);
+await cleaning.waitForTimeout(250);
+// The parser moves the picture out of the SVG, so it is an ordinary image here.
+assert.deepEqual(trackerRequests.toSorted(), ["https://tracker.test/plain", "https://tracker.test/svg"]);
+trackerRequests.length = 0;
+await openRow(cleaning, "demo-003");
+await cleaning.frameLocator(".mail-frame").locator("#windhover-mail").waitFor({ state: "attached" });
+await openRow(cleaning, "demo-004");
+await cleaning.frameLocator(".mail-frame").getByText("Long message").waitFor();
+assert.deepEqual(trackerRequests, []);
+await cleaning.context().close();
+pass("mail is parsed once, stays offline until allowed, and odd or very long pages still open");
+
 // If the reader cannot load, leave unread mail untouched until retry succeeds.
 const startup = await openApp();
 await startup.route("**/assets/MailWorkspace-*.js", (route) => route.abort());

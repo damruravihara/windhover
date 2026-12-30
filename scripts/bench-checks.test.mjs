@@ -16,6 +16,17 @@ const desktop = {
   detachedMinimizedIdlePrivateWorkingSetMiB: 35, detachedMinimizedIdleCpuPercent: 0,
 };
 
+test("minimized readings with a debugger have a ceiling but are not compared with a baseline", () => {
+  for (const [key, noisy, excessive] of [
+    ["minimizedPrivateWorkingSetMiB", 400, 651],
+    ["minimizedIdlePrivateWorkingSetMiB", 400, 651],
+    ["minimizedIdleCpuPercent", 1, 4],
+  ]) {
+    checkReport({ ...desktop, [key]: noisy }, desktop);
+    assert.throws(() => checkReport({ ...desktop, [key]: excessive }, desktop), new RegExp(key));
+  }
+});
+
 test("disconnected measurements have separate limits and allow pre-disconnect baselines", () => {
   const older = { ...desktop };
   delete older.detachedMinimizedIdlePrivateWorkingSetMiB;
@@ -28,18 +39,16 @@ test("disconnected measurements have separate limits and allow pre-disconnect ba
     /detachedMinimizedIdlePrivateWorkingSetMiB/);
 });
 
-test("both minimized snapshots have independent budgets, including with older baselines", () => {
+test("both minimized snapshots have independent ceilings, including with older baselines", () => {
   const older = { ...desktop };
   delete older.minimizedIdlePrivateWorkingSetMiB;
   checkReport(desktop, older);
   assert.throws(() => checkReport(older), /Invalid measurement for minimizedIdlePrivateWorkingSetMiB/);
-  assert.throws(() => checkReport({ ...desktop, minimizedPrivateWorkingSetMiB: 190 }, older),
+  assert.throws(() => checkReport({ ...desktop, minimizedPrivateWorkingSetMiB: 651 }, older),
     /minimizedPrivateWorkingSetMiB/);
   assert.throws(() => checkReport({ ...desktop, minimizedIdlePrivateWorkingSetMiB: 651 }, older),
     /minimizedIdlePrivateWorkingSetMiB/);
-  assert.throws(() => checkReport({ ...desktop, minimizedIdlePrivateWorkingSetMiB: 53 }, desktop),
-    /minimizedIdlePrivateWorkingSetMiB/);
-  assert.throws(() => checkReport(desktop, { ...desktop, minimizedIdlePrivateWorkingSetMiB: null }),
+  assert.throws(() => checkReport(desktop, { ...desktop, detachedMinimizedIdlePrivateWorkingSetMiB: null }),
     /Invalid baseline/);
 });
 

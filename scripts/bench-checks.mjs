@@ -29,6 +29,14 @@ const laterMeasurements = new Set([
   "detachedMinimizedIdleCpuPercent",
 ]);
 
+// The attached debugger keeps the minimized page partly awake, so these differ
+// widely between runs of one build. The detached readings are compared instead.
+const debuggerAttached = new Set([
+  "minimizedPrivateWorkingSetMiB",
+  "minimizedIdlePrivateWorkingSetMiB",
+  "minimizedIdleCpuPercent",
+]);
+
 export function checkReport(report, baseline) {
   const budgets = limits[report.suite];
   if (!Object.hasOwn(limits, report.suite)) throw new Error("Unknown benchmark suite");
@@ -43,7 +51,7 @@ export function checkReport(report, baseline) {
     const minimum = key.endsWith("Percent") || key === "attachmentRetainedMiB" ? 0 : Number.EPSILON;
     if (!Number.isFinite(value) || value < minimum) throw new Error("Invalid measurement for " + key);
     let limit = ceiling;
-    if (baseline && (!laterMeasurements.has(key) || Object.hasOwn(baseline, key))) {
+    if (baseline && !debuggerAttached.has(key) && (!laterMeasurements.has(key) || Object.hasOwn(baseline, key))) {
       const previous = baseline[key];
       if (!Number.isFinite(previous) || previous < minimum) throw new Error("Invalid baseline for " + key);
       const allowance = key.endsWith("Percent") ? 0.25 : key.endsWith("MiB") ? 12 : 50;

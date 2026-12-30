@@ -31,6 +31,6 @@ MSYS_NO_PATHCONV=1 docker exec windhover-test-dovecot sh -c \
   'printf "imap_capability = IMAP4rev1 LITERAL+ UIDPLUS\n" >> /etc/dovecot/dovecot.conf && doveadm reload'
 ```
 
-**5. Clean up**, even if a test failed: `docker rm -f windhover-test-dovecot`
+**5. Clean up**, even if a test failed: `docker rm -fv windhover-test-dovecot`. The `-v` also removes the mail and settings volumes that this server creates.
 
 This does not cover Microsoft, Gmail or sending. Say so when you report the result.

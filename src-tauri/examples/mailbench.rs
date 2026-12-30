@@ -55,6 +55,7 @@ fn desktop_fixture() -> Database {
 
 fn main() {
     let desktop = std::env::args().nth(1).as_deref() == Some("--desktop");
+    let long_bodies = std::env::args().any(|value| value == "--long-bodies");
     let total_messages: usize = std::env::args()
         .nth(1)
         .and_then(|value| value.parse().ok())
@@ -93,10 +94,19 @@ fn main() {
     for index in 0..total_messages {
         let (sender_name, sender_email) = senders[index % senders.len()];
         let folder = if index % 19 == 0 { "archive" } else { "inbox" };
+        // Newsletter-sized text, varied so that search scores differ.
+        let details: String = (0..if long_bodies { 100 + index % 100 } else { 0 })
+            .map(|part| {
+                format!(
+                    " Planning detail {} for the example team.",
+                    (index + part) % 997
+                )
+            })
+            .collect();
         let body_text = format!(
             "Quarterly roadmap review note {index}. The team discussed launch timing, \
              the customer interview summary, an invoice question, and the studio schedule. \
-             Reference token windhoveritem{index} is unique to this message."
+             Reference token windhoveritem{index} is unique to this message.{details}"
         );
         incoming.push(IncomingMessage {
             folder: folder.into(),
@@ -157,15 +167,19 @@ fn main() {
             .expect("list benchmark")
             .len()
         }),
-        bench("search_fts5_roadmap_50", 300, || {
-            db.search_messages(&SearchRequest {
-                account_id: account.id.clone(),
-                query: "roadmap".into(),
-                limit: Some(50),
-            })
-            .expect("search benchmark")
-            .len()
-        }),
+        bench(
+            "search_fts5_roadmap_50",
+            if long_bodies { 30 } else { 100 },
+            || {
+                db.search_messages(&SearchRequest {
+                    account_id: account.id.clone(),
+                    query: "roadmap".into(),
+                    limit: Some(50),
+                })
+                .expect("search benchmark")
+                .len()
+            },
+        ),
         bench("search_fts5_unique_token", 500, || {
             db.search_messages(&SearchRequest {
                 account_id: account.id.clone(),
@@ -192,6 +206,7 @@ fn main() {
         serde_json::to_string_pretty(&json!({
             "report": "Windhover local core benchmark",
             "messages": total_messages,
+            "longBodies": long_bodies,
             "batchInsertMs": insert_ms,
             "batchInsertMessagesPerSecond": total_messages as f64 / (insert_ms / 1000.0),
             "storage": "in-memory SQLite with FTS5; single process, warm cache",

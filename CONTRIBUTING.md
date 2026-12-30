@@ -41,7 +41,7 @@ npm run preview:e2e
 
 The interface tests rewrite `docs/screenshots`. Only commit the images you meant to change.
 
-`npm run bench` times imports and warm queries in an in-memory database. Use `npm run bench -- 100000` for a larger generated mailbox. Compare the same mailbox size before and after a change.
+`npm run bench` times imports and warm queries in an in-memory database. Use `npm run bench -- 100000` for a larger generated mailbox. Add `--long-bodies` to give each message a few kilobytes of text, which shows the cost of queries that read message rows. Compare the same mailbox size and options before and after a change.
 
 Run `cargo test --manifest-path src-tauri/Cargo.toml --lib selective_sync_transfer -- --nocapture` to compare selective sync with generated whole-message responses. The test counts structure and body FETCH response bytes for a pair of messages sharing a MIME layout, excluding the common folder and flags requests. It disconnects the in-memory server before checking SQLite search, message content and attachment metadata. The result depends on the fixture and does not measure latency or peak memory.
 

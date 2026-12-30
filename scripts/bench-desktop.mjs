@@ -36,15 +36,15 @@ function measureIdle(pid, minimized = false) {
     $minimized = $env:WINDHOVER_MINIMIZED -eq "1"
     # CDP focus emulation can keep document.hidden false while the child is hidden.
     $child = [Windhover.BenchWindow]::FindWindowEx($window, [IntPtr]::Zero, "WRY_WEBVIEW", $null)
-    function Assert-WindowState {
+    function Assert-WindowState($when) {
       if ([Windhover.BenchWindow]::IsIconic($window) -ne $minimized) {
-        throw "Window state changed. Leave Windhover untouched during the benchmark."
+        throw "Window state changed $when. Leave Windhover untouched during the benchmark."
       }
       if ($child -eq [IntPtr]::Zero -or [Windhover.BenchWindow]::IsWindowVisible($child) -eq $minimized) {
         throw "The native WebView visibility did not follow the window."
       }
     }
-    Assert-WindowState
+    Assert-WindowState "before measuring"
     $webviews = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"
     do {
       $next = @($webviews | Where-Object {
@@ -71,10 +71,13 @@ function measureIdle(pid, minimized = false) {
     Start-Sleep -Seconds 15
     $after = (Get-Process -Id $ids | Measure-Object CPU -Sum).Sum
     $capacity = $watch.Elapsed.TotalSeconds * [Environment]::ProcessorCount
-    Assert-WindowState
+    Assert-WindowState "during the CPU sample"
     if ($minimized) {
+      # WebView2 trims its processes about 30 seconds after the low memory
+      # request. Sampling before that measures the timing, not the app.
+      Start-Sleep -Seconds 25
       $settled = Measure-PrivateMemory
-      Assert-WindowState
+      Assert-WindowState "while memory settled"
       [void][Windhover.BenchWindow]::ShowWindowAsync($window, 9)
       $restore = [Diagnostics.Stopwatch]::StartNew()
       while ([Windhover.BenchWindow]::IsIconic($window) -or ![Windhover.BenchWindow]::IsWindowVisible($child)) {

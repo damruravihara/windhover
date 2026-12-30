@@ -35,7 +35,7 @@ After 30 seconds without mailbox input, `mailboxActivity.ts` requests a lower We
 
 The native command ignores hints while minimized so the window handler retains control. Memory hints are optional and do not suspend scripts or change sync scheduling.
 
-When the main window is minimized, `webview.rs` hides its child WebView and requests [WebView2's low memory target](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19). Restoring the window shows the same WebView and requests normal memory use. The runtime decides how much memory to release. Older runtimes that lack the target setting still hide and show the view.
+When the main window is minimized, `webview.rs` hides its child WebView and requests [WebView2's low memory target](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19). Restoring the window shows the same WebView and requests normal memory use. The runtime decides how much memory to release, and when: it usually trims its processes about 30 seconds after the request, so memory stays high for a moment after minimizing. Older runtimes that lack the target setting still hide and show the view.
 
 Windhover keeps the page loaded so the selected message, unsent edits and sync schedule survive. The desktop benchmark checks the native child window because automation can keep the page reporting itself as visible.
 

@@ -101,6 +101,8 @@ The composer saves 0.8 seconds after typing pauses. Nothing is uploaded until it
 
 Port 465 uses TLS from the start, and every other port requires STARTTLS. Replies carry `In-Reply-To` and `References`. Gmail and Microsoft file sent mail themselves; for other servers Windhover adds the copy to Sent. A few seconds after sending, only the Sent folder is read, to link the message to the copy there. Microsoft gives sent mail a new Message-ID, so subject and time are used when the ID does not match. Opening a file of a message that is not linked yet does the same. If sending fails, the composer stays open with its text.
 
+Replies and forwards quote a message as plain text. When the stored text has no line breaks, `text.ts` rebuilds them from the HTML. It finishes one line at a time and never rereads earlier ones, so the time grows with the length of the message.
+
 ## Conversations
 
 List, search and flag updates return a recipient label and an attachment flag. The label uses the first recipient's name or email for messages sent by the account. Only message details include the full recipient list and attachment metadata, so merging an updated row into the reader preserves every address for Reply All and forwarding. The stored message is unchanged.

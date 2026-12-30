@@ -456,6 +456,35 @@ await page.locator(".compose-sheet").waitFor({ state: "detached" });
 assert.equal((await drafts(page)).length, 1, "an untouched reply is not worth a draft");
 pass("replies quote the message, start at the top and name the message they answer");
 
+// Quoting must not look back over the whole text at every element. The limit is
+// far above a normal run and far below what that took for this message.
+const long = await openApp();
+await long.goto(baseUrl);
+await ready(long);
+await long.evaluate(() => {
+  const state = JSON.parse(localStorage.getItem("windhover.mock.v1"));
+  const message = state.messages.find((entry) => entry.id === "demo-001");
+  message.bodyText = "Taken from HTML";
+  message.bodyHtml = "<p>First<br>Second</p><ul><li>One</li><li>Two</li></ul>" +
+    "<table><tr><td>Left</td><td>Right</td></tr></table>" +
+    "<div><p>Synthetic planning <b>notes</b></p></div>".repeat(16_000) + "<p>The end</p>";
+  localStorage.setItem("windhover.mock.v1", JSON.stringify(state));
+});
+await long.reload();
+await ready(long);
+await long.frameLocator(".mail-frame").getByText("The end").waitFor();
+const quoteStart = Date.now();
+await long.getByRole("button", { name: "Reply", exact: true }).click();
+await long.locator("#compose-body").waitFor();
+const quoteMs = Date.now() - quoteStart;
+const longReply = await long.locator("#compose-body").inputValue();
+assert.match(longReply, /wrote:\n> First\n> Second\n>\n> One\n> Two\n> Left Right\n> Synthetic planning notes\n>\n> Synthetic/);
+assert.match(longReply, /\n> The end$/);
+assert.equal(longReply.split("> Synthetic planning notes").length - 1, 16_000);
+assert.ok(quoteMs < 8_000, `Quoting a long message took ${quoteMs} ms.`);
+await long.context().close();
+pass("a very long message is quoted promptly with its lines");
+
 // 4. Received files with deferred sizes open and save, and can be forwarded.
 await page.evaluate(() => {
   const state = JSON.parse(localStorage.getItem("windhover.mock.v1"));

@@ -356,6 +356,138 @@ async fn offline_move_uses_the_server_name_and_links_the_new_uid() {
     assert!(db.pending(&account.id).unwrap().is_empty());
 }
 
+/// Pushes twice to a server that refuses commands starting with `refuse`.
+/// Returns whether each push worked and the commands that change or find mail.
+async fn push_twice(
+    db: &Mutex<Database>,
+    account_id: &str,
+    refuse: &'static str,
+) -> ([bool; 2], Vec<String>) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (client, server) = tokio::io::duplex(8192);
+    let task = tokio::spawn(async move {
+        let mut stream = BufReader::new(server);
+        let mut line = String::new();
+        let mut commands = Vec::new();
+        while stream.read_line(&mut line).await.unwrap_or(0) > 0 {
+            let (tag, command) = line.trim_end().split_once(' ').unwrap();
+            let refused = !refuse.is_empty() && command.starts_with(refuse);
+            let data = if command.starts_with("CAPABILITY") {
+                "* CAPABILITY IMAP4rev1 UIDPLUS\r\n"
+            } else if command.starts_with("LIST") {
+                "* LIST () \"/\" \"INBOX\"\r\n* LIST () \"/\" \"Archive\"\r\n\
+                 * LIST () \"/\" \"Drafts\"\r\n"
+            } else if command.starts_with("SELECT") {
+                "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n"
+            } else if command.starts_with("UID SEARCH") && !refused {
+                "* SEARCH 88\r\n"
+            } else {
+                ""
+            };
+            if command.starts_with("UID") {
+                commands.push(command.to_string());
+            }
+            let status = if refused { "NO not now" } else { "OK done" };
+            let reply = format!("{data}{tag} {status}\r\n");
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            line.clear();
+        }
+        commands
+    });
+    let mut session = async_imap::Client::new(client)
+        .login("me", "pass")
+        .await
+        .map_err(|(error, _)| error)
+        .unwrap();
+    let first = push(&mut session, db, account_id).await.is_ok();
+    let second = push(&mut session, db, account_id).await.is_ok();
+    drop(session);
+    ([first, second], task.await.unwrap())
+}
+
+/// One unread message in the Inbox, changed in the given way but not yet sent.
+fn changed_message(
+    read: Option<bool>,
+    starred: Option<bool>,
+    folder: Option<&str>,
+) -> (Mutex<Database>, String) {
+    let (mut db, account) = test_account();
+    let folders = classify(&[listed("INBOX", vec![]), listed("Archive", vec![])]);
+    db.save_folders(&account.id, &folders).unwrap();
+    let raw = b"From: a@sender.test\r\nSubject: Plan\r\nMessage-ID: <plan@sender.test>\r\n\r\nHi";
+    let mut message = parse_rfc822(raw, 42, false, false).unwrap();
+    message.folder = "inbox".into();
+    let added = db
+        .insert_remote(&account.id, "INBOX", vec![message])
+        .unwrap();
+    db.set_message_state(&SetStateRequest {
+        id: added[0].id.clone(),
+        folder: folder.map(str::to_string),
+        read,
+        starred,
+    })
+    .unwrap();
+    (Mutex::new(db), account.id)
+}
+
+#[tokio::test]
+async fn a_refused_read_or_star_change_stays_pending() {
+    for (read, starred) in [(Some(true), None), (None, Some(true))] {
+        let (db, account) = changed_message(read, starred, None);
+        let (worked, commands) = push_twice(&db, &account, "UID STORE").await;
+        assert_eq!(worked, [false, false]);
+        assert_eq!(commands.len(), 2, "it is tried again");
+        assert_eq!(db.lock().unwrap().pending(&account).unwrap().len(), 1);
+
+        let (worked, commands) = push_twice(&db, &account, "").await;
+        assert_eq!(worked, [true, true]);
+        assert_eq!(commands.len(), 1, "it is sent once");
+        assert!(db.lock().unwrap().pending(&account).unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_move_is_copied_once_if_the_original_cannot_be_removed() {
+    for refuse in ["UID STORE", "UID EXPUNGE"] {
+        let (db, account) = changed_message(None, None, Some("archive"));
+        let (worked, commands) = push_twice(&db, &account, refuse).await;
+        assert_eq!(worked, [true, true], "{refuse}");
+        let count = |name| commands.iter().filter(|c| c.starts_with(name)).count();
+        assert_eq!(count("UID COPY"), 1, "{refuse}");
+        assert_eq!(count("UID EXPUNGE"), usize::from(refuse == "UID EXPUNGE"));
+        assert!(db.lock().unwrap().pending(&account).unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_move_is_done_even_if_its_new_number_cannot_be_looked_up() {
+    let (db, account) = changed_message(None, None, Some("archive"));
+    let (worked, _) = push_twice(&db, &account, "UID SEARCH").await;
+    assert_eq!(worked, [true, true]);
+    assert!(db.lock().unwrap().pending(&account).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_old_draft_the_server_keeps_is_removed_later() {
+    for refuse in ["UID STORE", "UID SEARCH"] {
+        let (mut db, account) = test_account();
+        for old in ["<first@example.test>", "<second@example.test>"] {
+            db.draft_uploaded(&account.id, "discarded", 1, "Drafts", old)
+                .unwrap();
+        }
+        let db = Mutex::new(db);
+        let (worked, commands) = push_twice(&db, &account.id, refuse).await;
+        assert_eq!(worked, [false, false], "{refuse}");
+        let tried = commands.iter().filter(|c| c.starts_with(refuse)).count();
+        assert_eq!(tried, 4, "one refusal does not hold up the other draft");
+        assert_eq!(db.lock().unwrap().removals(&account.id).unwrap().len(), 2);
+
+        let (worked, _) = push_twice(&db, &account.id, "").await;
+        assert_eq!(worked, [true, true]);
+        assert!(db.lock().unwrap().removals(&account.id).unwrap().is_empty());
+    }
+}
+
 #[tokio::test]
 async fn older_mail_only_downloads_missing_history_in_the_requested_folder() {
     let (mut db, account) = test_account();

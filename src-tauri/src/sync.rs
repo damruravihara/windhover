@@ -4,11 +4,11 @@
 //! server last said about it. Any difference from the local state is a change
 //! that still has to be pushed, so changes survive restarts and working offline.
 
-use crate::db::{Database, DraftUpload, Location, Pending, RemoteFlags};
+use crate::db::{Database, DraftUpload, Location, Pending, RemoteFlags, Removal};
 use crate::error::{AppError, AppResult};
 use crate::mail::{build_draft, parse_rfc822, COMMAND_TIMEOUT};
 use crate::models::NewMail;
-use async_imap::imap_proto::{AttributeValue, Response, Status};
+use async_imap::imap_proto::{AttributeValue, MailboxDatum, Response, Status};
 use async_imap::types::NameAttribute;
 use async_imap::Session;
 use base64::Engine as _;
@@ -259,51 +259,69 @@ fn uid_set(uids: &[u32]) -> String {
         .join(",")
 }
 
-/// Runs a command that lists flags. Messages already marked for deletion have
-/// none. The library ends the list without an error when the server refuses,
-/// which would look like an empty folder, so the final answer is checked here.
-async fn list_flags<T: Stream>(
+/// Runs a command and returns whether the server accepted it. The library ends
+/// fetches, searches and flag changes without an error when the server refuses,
+/// which would look like an empty answer or a finished change.
+async fn accepted<T: Stream>(
     session: &mut Session<T>,
+    context: &str,
     command: String,
-) -> AppResult<Vec<(u32, Option<RemoteFlags>)>> {
-    let context = "Could not read the folder";
+    mut each: impl FnMut(&Response<'_>),
+) -> AppResult<bool> {
     let id = timed(context, session.run_command(command)).await?;
-    let mut listed = Vec::new();
     loop {
         let response = timed(context, async { Ok(session.read_response().await?) })
             .await?
             .ok_or_else(|| AppError::Mail(format!("{context}: the connection was closed.")))?;
         match response.parsed() {
             Response::Done { tag, status, .. } if *tag == id => {
-                return match status {
-                    Status::Ok => Ok(listed),
-                    _ => Err(AppError::Mail(format!(
-                        "{context}: the server refused. Try again later."
-                    ))),
-                };
+                return Ok(matches!(status, Status::Ok));
             }
-            Response::Fetch(_, attributes) => {
-                let mut uid = None;
-                let mut state = RemoteFlags::default();
-                let mut deleted = false;
-                for attribute in attributes {
-                    match attribute {
-                        AttributeValue::Uid(value) => uid = Some(*value),
-                        AttributeValue::Flags(flags) => {
-                            let has = |name| flags.iter().any(|f| f.eq_ignore_ascii_case(name));
-                            state.read = has("\\Seen");
-                            state.starred = has("\\Flagged");
-                            deleted = has("\\Deleted");
-                        }
-                        _ => {}
-                    }
-                }
-                if let Some(uid) = uid {
-                    listed.push((uid, (!deleted).then_some(state)));
-                }
-            }
-            _ => {}
+            response => each(response),
         }
+    }
+}
+
+fn refused(context: &str) -> AppError {
+    AppError::Mail(format!("{context}: the server refused. Try again later."))
+}
+
+/// Runs a command that lists flags. Messages already marked for deletion have
+/// none.
+async fn list_flags<T: Stream>(
+    session: &mut Session<T>,
+    command: String,
+) -> AppResult<Vec<(u32, Option<RemoteFlags>)>> {
+    let context = "Could not read the folder";
+    let mut listed = Vec::new();
+    let complete = accepted(session, context, command, |response| {
+        let Response::Fetch(_, attributes) = response else {
+            return;
+        };
+        let mut uid = None;
+        let mut state = RemoteFlags::default();
+        let mut deleted = false;
+        for attribute in attributes {
+            match attribute {
+                AttributeValue::Uid(value) => uid = Some(*value),
+                AttributeValue::Flags(flags) => {
+                    let has = |name| flags.iter().any(|f| f.eq_ignore_ascii_case(name));
+                    state.read = has("\\Seen");
+                    state.starred = has("\\Flagged");
+                    deleted = has("\\Deleted");
+                }
+                _ => {}
+            }
+        }
+        if let Some(uid) = uid {
+            listed.push((uid, (!deleted).then_some(state)));
+        }
+    })
+    .await?;
+    if complete {
+        Ok(listed)
+    } else {
+        Err(refused(context))
     }
 }
 
@@ -564,19 +582,34 @@ async fn find_uid<T: Stream>(session: &mut Session<T>, message_id: &str) -> AppR
     {
         return Ok(None);
     }
-    let found = timed(
-        "Could not find the message",
-        session.uid_search(format!("HEADER Message-ID \"{message_id}\"")),
-    )
+    let context = "Could not find the message";
+    let command = format!("UID SEARCH HEADER Message-ID \"{message_id}\"");
+    let mut found = None;
+    let complete = accepted(session, context, command, |response| {
+        if let Response::MailboxData(MailboxDatum::Search(uids)) = response {
+            found = found.max(uids.iter().copied().max());
+        }
+    })
     .await?;
-    Ok(found.into_iter().max())
+    if complete {
+        Ok(found)
+    } else {
+        Err(refused(context))
+    }
 }
 
-async fn store<T: Stream>(session: &mut Session<T>, uid: u32, command: &str) -> AppResult<()> {
-    let context = "Could not update the message";
-    let responses = timed(context, session.uid_store(uid.to_string(), command)).await?;
-    drain(context, responses).await?;
-    Ok(())
+/// Changes the flags of a message. Returns whether the server accepted it.
+async fn try_store<T: Stream>(session: &mut Session<T>, uid: u32, change: &str) -> AppResult<bool> {
+    let command = format!("UID STORE {uid} {change}");
+    accepted(session, "Could not update the message", command, |_| {}).await
+}
+
+async fn store<T: Stream>(session: &mut Session<T>, uid: u32, change: &str) -> AppResult<()> {
+    if try_store(session, uid, change).await? {
+        Ok(())
+    } else {
+        Err(refused("Could not update the message"))
+    }
 }
 
 /// The server folder for a local destination, created if the server has none.
@@ -627,7 +660,11 @@ async fn move_message<T: Stream>(
         return timed(context, session.uid_mv(uid.to_string(), target)).await;
     }
     timed(context, session.uid_copy(uid.to_string(), target)).await?;
-    store(session, uid, "+FLAGS.SILENT (\\Deleted)").await?;
+    // The copy is there. Failing now would add another one at every retry, so a
+    // refusal leaves the message in both folders.
+    if !try_store(session, uid, "+FLAGS.SILENT (\\Deleted)").await? {
+        return Ok(());
+    }
     // A plain EXPUNGE would also destroy other messages marked for deletion,
     // so without UIDPLUS the original is left marked (and hidden by Windhover).
     if server.has_uidplus {
@@ -691,14 +728,61 @@ async fn push_draft<T: Stream>(
         .map_err(|e| imap_error(context, e))?;
     lock(db)?.draft_uploaded(account_id, &draft.id, draft.revision, &mailbox, &message_id)?;
 
-    let opened = timed("Could not open a folder", session.select(&mailbox)).await?;
-    if let Some(uid) = find_uid(session, &message_id).await? {
-        lock(db)?.locate(&draft.id, uid, opened.uid_validity)?;
+    locate(session, db, &draft.id, &mailbox, &message_id).await
+}
+
+/// Note the number of a message that was just added to a folder. Without it the
+/// next sync links the message by its Message-ID, so a refusal is not an error.
+async fn locate<T: Stream>(
+    session: &mut Session<T>,
+    db: &Mutex<Database>,
+    id: &str,
+    mailbox: &str,
+    message_id: &str,
+) -> AppResult<()> {
+    let opened = timed("Could not open a folder", session.select(mailbox)).await?;
+    if let Ok(Some(uid)) = find_uid(session, message_id).await {
+        lock(db)?.locate(id, uid, opened.uid_validity)?;
     }
     Ok(())
 }
 
-/// Take superseded, sent and discarded drafts off the server.
+/// Take one superseded, sent or discarded draft off the server.
+async fn remove_old_draft<T: Stream>(
+    session: &mut Session<T>,
+    db: &Mutex<Database>,
+    server: Server,
+    folders: &mut Vec<Folder>,
+    removal: &Removal,
+) -> AppResult<()> {
+    if !folders.iter().any(|folder| folder.name == removal.mailbox) {
+        return lock(db)?.removed(removal.id);
+    }
+    let opened = timed("Could not open a folder", session.select(&removal.mailbox)).await?;
+    let uid = match removal.uid {
+        Some(uid) if removal.uid_validity == opened.uid_validity => Some(uid),
+        // The number is unknown or means something else by now.
+        _ => find_uid(session, &removal.message_id).await?,
+    };
+    if let Some(uid) = uid {
+        if server.is_gmail {
+            // Gmail may only archive what is expunged; the bin deletes it.
+            let bin = target_folder(session, folders, "trash").await?;
+            move_message(session, server, uid, &bin).await?;
+        } else {
+            store(session, uid, "+FLAGS.SILENT (\\Deleted)").await?;
+            if server.has_uidplus {
+                let context = "Could not remove the old draft";
+                let responses = timed(context, session.uid_expunge(uid.to_string())).await?;
+                drain(context, responses).await?;
+            }
+        }
+    }
+    lock(db)?.removed(removal.id)
+}
+
+/// Take superseded, sent and discarded drafts off the server. One that fails
+/// is tried again next time and does not hold up the others.
 async fn remove_old_drafts<T: Stream>(
     session: &mut Session<T>,
     db: &Mutex<Database>,
@@ -707,34 +791,12 @@ async fn remove_old_drafts<T: Stream>(
     folders: &mut Vec<Folder>,
 ) -> AppResult<()> {
     let removals = lock(db)?.removals(account_id)?;
-    for removal in removals {
-        if !folders.iter().any(|folder| folder.name == removal.mailbox) {
-            lock(db)?.removed(removal.id)?;
-            continue;
-        }
-        let opened = timed("Could not open a folder", session.select(&removal.mailbox)).await?;
-        let uid = match removal.uid {
-            Some(uid) if removal.uid_validity == opened.uid_validity => Some(uid),
-            // The number is unknown or means something else by now.
-            _ => find_uid(session, &removal.message_id).await?,
-        };
-        if let Some(uid) = uid {
-            if server.is_gmail {
-                // Gmail may only archive what is expunged; the bin deletes it.
-                let bin = target_folder(session, folders, "trash").await?;
-                move_message(session, server, uid, &bin).await?;
-            } else {
-                store(session, uid, "+FLAGS.SILENT (\\Deleted)").await?;
-                if server.has_uidplus {
-                    let context = "Could not remove the old draft";
-                    let responses = timed(context, session.uid_expunge(uid.to_string())).await?;
-                    drain(context, responses).await?;
-                }
-            }
-        }
-        lock(db)?.removed(removal.id)?;
+    let mut result = Ok(());
+    for removal in &removals {
+        let removed = remove_old_draft(session, db, server, folders, removal).await;
+        result = result.and(removed);
     }
-    Ok(())
+    result
 }
 
 mod attachments;
@@ -883,10 +945,7 @@ pub async fn push<T: Stream>(
         let Some((mailbox, message_id)) = lock(db)?.unlocated(&id)? else {
             continue;
         };
-        let opened = timed("Could not open a folder", session.select(&mailbox)).await?;
-        if let Some(uid) = find_uid(session, &message_id).await? {
-            lock(db)?.locate(&id, uid, opened.uid_validity)?;
-        }
+        locate(session, db, &id, &mailbox, &message_id).await?;
     }
 
     for draft in &drafts {

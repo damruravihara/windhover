@@ -4,7 +4,7 @@
 //! server last said about it. Any difference from the local state is a change
 //! that still has to be pushed, so changes survive restarts and working offline.
 
-use crate::db::{Database, DraftUpload, Location, Pending, RemoteFlags, Removal};
+use crate::db::{Database, DraftUpload, Flag, Location, Pending, RemoteFlags, Removal};
 use crate::error::{AppError, AppResult};
 use crate::mail::{build_draft, parse_rfc822, COMMAND_TIMEOUT};
 use crate::models::NewMail;
@@ -24,6 +24,8 @@ pub const PER_FOLDER: usize = 200;
 /// How many messages are looked at together. Their size decides how many are
 /// then downloaded together.
 const CHUNK: usize = 100;
+/// How many messages have their flags changed by one command.
+const FLAG_CHUNK: usize = 100;
 /// Whole messages can be 25 MB or more, so moving one gets longer.
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(240);
 
@@ -598,14 +600,18 @@ async fn find_uid<T: Stream>(session: &mut Session<T>, message_id: &str) -> AppR
     }
 }
 
-/// Changes the flags of a message. Returns whether the server accepted it.
-async fn try_store<T: Stream>(session: &mut Session<T>, uid: u32, change: &str) -> AppResult<bool> {
-    let command = format!("UID STORE {uid} {change}");
+/// Changes the flags of messages. Returns whether the server accepted it.
+async fn try_store<T: Stream>(
+    session: &mut Session<T>,
+    uids: &[u32],
+    change: &str,
+) -> AppResult<bool> {
+    let command = format!("UID STORE {} {change}", uid_set(uids));
     accepted(session, "Could not update the message", command, |_| {}).await
 }
 
 async fn store<T: Stream>(session: &mut Session<T>, uid: u32, change: &str) -> AppResult<()> {
-    if try_store(session, uid, change).await? {
+    if try_store(session, &[uid], change).await? {
         Ok(())
     } else {
         Err(refused("Could not update the message"))
@@ -662,7 +668,7 @@ async fn move_message<T: Stream>(
     timed(context, session.uid_copy(uid.to_string(), target)).await?;
     // The copy is there. Failing now would add another one at every retry, so a
     // refusal leaves the message in both folders.
-    if !try_store(session, uid, "+FLAGS.SILENT (\\Deleted)").await? {
+    if !try_store(session, &[uid], "+FLAGS.SILENT (\\Deleted)").await? {
         return Ok(());
     }
     // A plain EXPUNGE would also destroy other messages marked for deletion,
@@ -674,35 +680,79 @@ async fn move_message<T: Stream>(
     Ok(())
 }
 
-async fn push_one<T: Stream>(
+/// Sends the read and star changes of messages in the open folder. Messages that
+/// need the same change share a command, because one each is a round trip each when
+/// a whole folder is marked as read. Returns the messages that failed.
+async fn push_flags<T: Stream>(
+    session: &mut Session<T>,
+    db: &Mutex<Database>,
+    changes: &[(u32, &Pending)],
+    first_error: &mut Option<AppError>,
+) -> AppResult<HashSet<String>> {
+    let mut failed = HashSet::new();
+    for (flag, on) in [
+        (Flag::Read, true),
+        (Flag::Read, false),
+        (Flag::Starred, true),
+        (Flag::Starred, false),
+    ] {
+        let sign = if on { '+' } else { '-' };
+        let command = match flag {
+            Flag::Read => format!("{sign}FLAGS.SILENT (\\Seen)"),
+            Flag::Starred => format!("{sign}FLAGS.SILENT (\\Flagged)"),
+        };
+        let due: Vec<(u32, &str)> = changes
+            .iter()
+            .filter(|(_, change)| {
+                let (local, server) = match flag {
+                    Flag::Read => (change.read, change.server_read),
+                    Flag::Starred => (change.starred, change.server_starred),
+                };
+                local == on && server != on
+            })
+            .map(|(uid, change)| (*uid, change.id.as_str()))
+            .collect();
+        for group in due.chunks(FLAG_CHUNK) {
+            let uids: Vec<u32> = group.iter().map(|(uid, _)| *uid).collect();
+            let ids: Vec<&str> = group.iter().map(|(_, id)| *id).collect();
+            match try_store(session, &uids, &command).await {
+                Ok(true) => lock(db)?.pushed_flag(&ids, flag, on)?,
+                // One message the server will not change must not hold up the rest.
+                Ok(false) if group.len() > 1 => {
+                    for (uid, id) in group {
+                        match store(session, *uid, &command).await {
+                            Ok(()) => lock(db)?.pushed_flag(&[id], flag, on)?,
+                            Err(error) => {
+                                first_error.get_or_insert(error);
+                                failed.insert(id.to_string());
+                            }
+                        }
+                    }
+                }
+                result => {
+                    let error = result
+                        .err()
+                        .unwrap_or_else(|| refused("Could not update the message"));
+                    first_error.get_or_insert(error);
+                    failed.extend(ids.iter().map(|id| id.to_string()));
+                }
+            }
+        }
+    }
+    Ok(failed)
+}
+
+async fn push_move<T: Stream>(
     session: &mut Session<T>,
     db: &Mutex<Database>,
     server: Server,
     folders: &mut Vec<Folder>,
+    uid: u32,
     change: &Pending,
 ) -> AppResult<()> {
-    let uid = match change.uid {
-        Some(uid) => Some(uid),
-        None => find_uid(session, &change.message_id).await?,
-    };
-    let Some(uid) = uid else { return Ok(()) };
-
-    if change.read != change.server_read {
-        let sign = if change.read { '+' } else { '-' };
-        store(session, uid, &format!("{sign}FLAGS.SILENT (\\Seen)")).await?;
-        lock(db)?.pushed_read(&change.id, change.read)?;
-    }
-    if change.starred != change.server_starred {
-        let sign = if change.starred { '+' } else { '-' };
-        store(session, uid, &format!("{sign}FLAGS.SILENT (\\Flagged)")).await?;
-        lock(db)?.pushed_starred(&change.id, change.starred)?;
-    }
-    if change.folder != change.server_folder {
-        let target = target_folder(session, folders, &change.folder).await?;
-        move_message(session, server, uid, &target).await?;
-        lock(db)?.pushed_move(&change.id, &target, &change.folder)?;
-    }
-    Ok(())
+    let target = target_folder(session, folders, &change.folder).await?;
+    move_message(session, server, uid, &target).await?;
+    lock(db)?.pushed_move(&change.id, &target, &change.folder)
 }
 
 /// Store the latest version of a draft in the server's Drafts folder. The copy
@@ -912,30 +962,44 @@ pub async fn push<T: Stream>(
     };
     let mut folders = list_folders(session).await?;
 
-    let mut selected: Option<(String, Option<u32>)> = None;
     let mut moved = Vec::new();
     let mut first_error = None;
-    for change in &changes {
-        if selected.as_ref().map(|(name, _)| name) != Some(&change.mailbox) {
-            match timed("Could not open a folder", session.select(&change.mailbox)).await {
-                Ok(mailbox) => selected = Some((change.mailbox.clone(), mailbox.uid_validity)),
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                    selected = None;
-                    continue;
-                }
-            }
-        }
-        // After a UIDVALIDITY change the stored number means a different message.
-        let current = selected.as_ref().and_then(|(_, validity)| *validity);
-        if change.uid.is_some() && change.uid_validity.is_some() && change.uid_validity != current {
-            continue;
-        }
-        match push_one(session, db, server, &mut folders, change).await {
-            Ok(()) if change.folder != change.server_folder => moved.push(change.id.clone()),
-            Ok(()) => {}
+    for changes in changes.chunk_by(|a, b| a.mailbox == b.mailbox) {
+        let mailbox = &changes[0].mailbox;
+        let opened = match timed("Could not open a folder", session.select(mailbox)).await {
+            Ok(opened) => opened,
             Err(error) => {
                 first_error.get_or_insert(error);
+                continue;
+            }
+        };
+        let mut numbered = Vec::new();
+        for change in changes {
+            // After a UIDVALIDITY change the stored number means a different message.
+            let current =
+                change.uid_validity.is_none() || change.uid_validity == opened.uid_validity;
+            match change.uid {
+                Some(uid) if current => numbered.push((uid, change)),
+                Some(_) => {}
+                None => match find_uid(session, &change.message_id).await {
+                    Ok(uid) => numbered.extend(uid.map(|uid| (uid, change))),
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                },
+            }
+        }
+        let failed = push_flags(session, db, &numbered, &mut first_error).await?;
+        for (uid, change) in numbered {
+            // Moving first would lose the number that the flags still need.
+            if change.folder == change.server_folder || failed.contains(&change.id) {
+                continue;
+            }
+            match push_move(session, db, server, &mut folders, uid, change).await {
+                Ok(()) => moved.push(change.id.clone()),
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
             }
         }
     }

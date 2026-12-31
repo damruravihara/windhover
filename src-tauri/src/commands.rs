@@ -17,6 +17,10 @@ use tauri::{AppHandle, Manager, State, Webview};
 use tokio::sync::oneshot;
 
 const MICROSOFT_IMAP_HOST: &str = "outlook.office365.com";
+/// How long a connection waits for another change after sending one.
+const KEEP_OPEN: Duration = Duration::from_secs(30);
+/// How long a kept connection may take to show that it still works.
+const KEPT_ANSWER: Duration = Duration::from_secs(5);
 const MAX_FILES: usize = 8;
 const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
@@ -113,17 +117,29 @@ async fn logout(mut session: mail::ImapSession) {
     let _ = tokio::time::timeout(Duration::from_secs(5), session.logout()).await;
 }
 
-async fn push_now(state: &AppState, account_id: &str) -> AppResult<()> {
+/// Returns a ticket for the connection if it was kept open.
+async fn push_now(state: &AppState, account_id: &str) -> AppResult<Option<u64>> {
     let lock = account_lock(state, account_id);
     let _running = lock.lock().await;
     if !lock_db(state)?.has_changes(account_id)? {
-        return Ok(());
+        return Ok(None);
     }
     let account = { lock_db(state)?.get_account(account_id)? };
-    let mut session = connect(state, &account).await?;
-    let result = sync::push(&mut session, &state.db, account_id).await;
-    logout(session).await;
-    result
+    let mut session = match state.kept.take(account_id, KEPT_ANSWER).await {
+        Some(session) => session,
+        None => connect(state, &account).await?,
+    };
+    if let Err(error) = sync::push(&mut session, &state.db, account_id).await {
+        logout(session).await;
+        return Err(error);
+    }
+    let ticket = state.kept.keep(account_id, session);
+    // The account may have been removed in the meantime.
+    if let Err(error) = lock_db(state)?.get_account(account_id) {
+        state.kept.forget(account_id);
+        return Err(error);
+    }
+    Ok(Some(ticket))
 }
 
 /// Send changes to the server shortly after they are made. Several changes in
@@ -145,7 +161,12 @@ fn push_soon(app: AppHandle, account_id: String) {
         if let Ok(mut queued) = state.queued_pushes.lock() {
             queued.remove(&account_id);
         }
-        let _ = push_now(state.inner(), &account_id).await;
+        if let Ok(Some(ticket)) = push_now(state.inner(), &account_id).await {
+            tokio::time::sleep(KEEP_OPEN).await;
+            if let Some(session) = state.kept.expire(&account_id, ticket) {
+                logout(session).await;
+            }
+        }
     });
 }
 
@@ -448,7 +469,9 @@ pub async fn remove_account(state: State<'_, AppState>, account_id: String) -> A
     lock_db(state.inner())?.get_account(&account_id)?;
     let _ = secrets::delete_secret(&account_id);
     state.tokens.lock().await.remove(&account_id);
-    lock_db(state.inner())?.remove_account(&account_id)
+    let removed = lock_db(state.inner())?.remove_account(&account_id);
+    state.kept.forget(&account_id);
+    removed
 }
 
 #[tauri::command]

@@ -1,6 +1,7 @@
 pub mod db;
 pub mod error;
 pub mod files;
+mod kept;
 mod legacy;
 pub mod mail;
 pub mod microsoft;
@@ -35,6 +36,8 @@ pub struct AppState {
     pub account_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Accounts with a push already waiting to run.
     pub queued_pushes: Mutex<HashSet<String>>,
+    /// Connections that may soon send another change.
+    kept: kept::Kept<mail::ImapStream>,
     /// Complete or individually downloaded files of the most recent message.
     pub last_files: tokio::sync::Mutex<Option<(String, commands::CachedFiles)>>,
 }
@@ -102,6 +105,7 @@ pub fn run() {
                 tokens: Default::default(),
                 account_locks: Default::default(),
                 queued_pushes: Default::default(),
+                kept: Default::default(),
                 last_files: Default::default(),
             });
             Ok(())

@@ -33,4 +33,4 @@ MSYS_NO_PATHCONV=1 docker exec windhover-test-dovecot sh -c \
 
 **5. Clean up**, even if a test failed: `docker rm -fv windhover-test-dovecot`. The `-v` also removes the mail and settings volumes that this server creates.
 
-This does not cover Microsoft, Gmail or sending. Say so when you report the result.
+This does not cover Microsoft, Gmail or sending. Say so when you report the result. A person can check those with `docs/PROVIDER-CHECKLIST.md` and a spare account.

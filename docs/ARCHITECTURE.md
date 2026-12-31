@@ -67,7 +67,7 @@ Search text is reduced to letters, digits and underscores in lower case before i
 
 ## Sync
 
-**What changed.** Each message stores both its local state and what the server last said. Where they differ, there is a change to send. There is no separate queue, so changes survive a restart or working offline.
+**What changed.** Each message stores both its local state and what the server last said. Where they differ, there is a change to send. There is no separate queue, so changes survive a restart or working offline. A change counts as sent only when the server accepts it. The IMAP library does not report a refused flag change or search, so `accepted` in `sync.rs` reads the server's answer. A refused change stays pending and is retried. The exception is a move on a server without `MOVE`: once the copy exists, a refusal to remove the original leaves the message in both folders, because a retry would add another copy each time.
 
 **Order.** A sync sends changes first, then downloads. A send also runs about 1.5 seconds after a change. One lock per account keeps the two apart.
 

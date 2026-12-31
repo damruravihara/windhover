@@ -356,7 +356,7 @@ async fn offline_move_uses_the_server_name_and_links_the_new_uid() {
     assert!(db.pending(&account.id).unwrap().is_empty());
 }
 
-/// Pushes twice to a server that refuses commands starting with `refuse`.
+/// Pushes twice to a server that refuses commands containing `refuse`.
 /// Returns whether each push worked and the commands that change or find mail.
 async fn push_twice(
     db: &Mutex<Database>,
@@ -371,7 +371,7 @@ async fn push_twice(
         let mut commands = Vec::new();
         while stream.read_line(&mut line).await.unwrap_or(0) > 0 {
             let (tag, command) = line.trim_end().split_once(' ').unwrap();
-            let refused = !refuse.is_empty() && command.starts_with(refuse);
+            let refused = !refuse.is_empty() && command.contains(refuse);
             let data = if command.starts_with("CAPABILITY") {
                 "* CAPABILITY IMAP4rev1 UIDPLUS\r\n"
             } else if command.starts_with("LIST") {
@@ -411,22 +411,34 @@ fn changed_message(
     starred: Option<bool>,
     folder: Option<&str>,
 ) -> (Mutex<Database>, String) {
+    changed_messages(42..=42, |_| (read, starred, folder))
+}
+
+type Change<'a> = (Option<bool>, Option<bool>, Option<&'a str>);
+
+fn changed_messages<'a>(
+    uids: std::ops::RangeInclusive<u32>,
+    change: impl Fn(u32) -> Change<'a>,
+) -> (Mutex<Database>, String) {
     let (mut db, account) = test_account();
     let folders = classify(&[listed("INBOX", vec![]), listed("Archive", vec![])]);
     db.save_folders(&account.id, &folders).unwrap();
-    let raw = b"From: a@sender.test\r\nSubject: Plan\r\nMessage-ID: <plan@sender.test>\r\n\r\nHi";
-    let mut message = parse_rfc822(raw, 42, false, false).unwrap();
-    message.folder = "inbox".into();
-    let added = db
-        .insert_remote(&account.id, "INBOX", vec![message])
+    for uid in uids {
+        let raw = format!("Subject: Plan\r\nMessage-ID: <plan{uid}@sender.test>\r\n\r\nHi");
+        let mut message = parse_rfc822(raw.as_bytes(), uid, false, false).unwrap();
+        message.folder = "inbox".into();
+        let added = db
+            .insert_remote(&account.id, "INBOX", vec![message])
+            .unwrap();
+        let (read, starred, folder) = change(uid);
+        db.set_message_state(&SetStateRequest {
+            id: added[0].id.clone(),
+            folder: folder.map(str::to_string),
+            read,
+            starred,
+        })
         .unwrap();
-    db.set_message_state(&SetStateRequest {
-        id: added[0].id.clone(),
-        folder: folder.map(str::to_string),
-        read,
-        starred,
-    })
-    .unwrap();
+    }
     (Mutex::new(db), account.id)
 }
 
@@ -444,6 +456,45 @@ async fn a_refused_read_or_star_change_stays_pending() {
         assert_eq!(commands.len(), 1, "it is sent once");
         assert!(db.lock().unwrap().pending(&account).unwrap().is_empty());
     }
+}
+
+#[tokio::test]
+async fn messages_with_the_same_change_are_sent_together() {
+    let (db, account) = changed_messages(1..=250, |uid| {
+        (Some(true), (uid <= 2).then_some(true), None)
+    });
+    let (worked, commands) = push_twice(&db, &account, "").await;
+    assert_eq!(worked, [true, true]);
+    let changes: Vec<_> = commands
+        .iter()
+        .map(|command| {
+            let mut words = command.splitn(4, ' ').skip(2);
+            let count = words.next().unwrap().split(',').count();
+            (count, words.next().unwrap())
+        })
+        .collect();
+    let (read, star) = ("+FLAGS.SILENT (\\Seen)", "+FLAGS.SILENT (\\Flagged)");
+    assert_eq!(changes, [(100, read), (100, read), (50, read), (2, star)]);
+    assert!(db.lock().unwrap().pending(&account).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn one_refused_message_does_not_hold_up_the_group() {
+    let (db, account) = changed_messages(42..=44, |uid| {
+        (Some(true), None, (uid != 42).then_some("archive"))
+    });
+    let (worked, commands) = push_twice(&db, &account, "43").await;
+    assert_eq!(worked, [false, false]);
+    let sent = |uids: &str| commands.iter().any(|c| c.starts_with(uids));
+    assert!(sent("UID STORE 42,43,44 ") && sent("UID STORE 42 ") && sent("UID COPY 44 "));
+    assert!(!sent("UID COPY 43 "), "the flags still need its number");
+    let pending = db.lock().unwrap().pending(&account).unwrap();
+    let left: Vec<_> = pending.iter().map(|change| change.uid).collect();
+    assert_eq!(left, [Some(43)]);
+
+    let (worked, _) = push_twice(&db, &account, "").await;
+    assert_eq!(worked, [true, true]);
+    assert!(db.lock().unwrap().pending(&account).unwrap().is_empty());
 }
 
 #[tokio::test]

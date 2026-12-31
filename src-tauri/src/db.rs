@@ -156,6 +156,13 @@ pub struct Pending {
     pub server_folder: String,
 }
 
+/// A mark on a message that the server keeps too.
+#[derive(Clone, Copy)]
+pub enum Flag {
+    Read,
+    Starred,
+}
+
 struct NewMessage<'a> {
     id: &'a str,
     account_id: &'a str,
@@ -992,19 +999,18 @@ impl Database {
 
     /// Record what was sent, not the current value: a change made while the
     /// push was running stays pending.
-    pub fn pushed_read(&self, id: &str, read: bool) -> AppResult<()> {
-        self.conn.execute(
-            "UPDATE messages SET server_read = ?2 WHERE id = ?1",
-            params![id, read as i64],
-        )?;
-        Ok(())
-    }
-
-    pub fn pushed_starred(&self, id: &str, starred: bool) -> AppResult<()> {
-        self.conn.execute(
-            "UPDATE messages SET server_starred = ?2 WHERE id = ?1",
-            params![id, starred as i64],
-        )?;
+    pub fn pushed_flag(&mut self, ids: &[&str], flag: Flag, on: bool) -> AppResult<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut update = tx.prepare_cached(match flag {
+                Flag::Read => "UPDATE messages SET server_read = ?2 WHERE id = ?1",
+                Flag::Starred => "UPDATE messages SET server_starred = ?2 WHERE id = ?1",
+            })?;
+            for id in ids {
+                update.execute(params![id, on as i64])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -2080,9 +2086,9 @@ mod tests {
 
     #[test]
     fn a_change_made_during_a_push_stays_pending() {
-        let (db, account) = fixture();
+        let (mut db, account) = fixture();
         let id = message_id(&db, 2);
-        let set = |read| {
+        for read in [true, false] {
             db.set_message_state(&SetStateRequest {
                 id: id.clone(),
                 read: Some(read),
@@ -2090,11 +2096,9 @@ mod tests {
                 folder: None,
             })
             .unwrap();
-        };
-        set(true);
-        set(false);
+        }
         // The push had already sent "read".
-        db.pushed_read(&id, true).unwrap();
+        db.pushed_flag(&[&id], Flag::Read, true).unwrap();
         assert_eq!(db.pending(&account).unwrap().len(), 1);
     }
 

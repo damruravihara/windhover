@@ -52,7 +52,9 @@ impl<T: Stream> Kept<T> {
     /// because repeating a failed copy or upload could store it twice.
     pub async fn take(&self, account_id: &str, patience: Duration) -> Option<Session<T>> {
         let (_, mut session) = self.lock().open.remove(account_id)?;
-        match tokio::time::timeout(patience, session.noop()).await {
+        // The library reports success for `noop` even if the connection was closed.
+        let answer = session.run_command_and_check_ok("NOOP");
+        match tokio::time::timeout(patience, answer).await {
             Ok(Ok(())) => Some(session),
             _ => None,
         }
@@ -79,21 +81,23 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
     const PATIENCE: Duration = Duration::from_millis(50);
+    const WORKING: &[&str] = &["TAG OK done\r\n"];
 
-    /// A signed-in session whose server answers this many commands, then goes
-    /// silent or hangs up.
-    async fn session(answers: usize, hang_up: bool) -> Session<DuplexStream> {
+    /// A signed-in session whose server gives these answers in turn, with TAG
+    /// standing for the tag of the command. After the last one it hangs up, or
+    /// stays connected without answering.
+    async fn session(answers: &'static [&'static str], hang_up: bool) -> Session<DuplexStream> {
         let (client, server) = tokio::io::duplex(1024);
         tokio::spawn(async move {
             let mut server = BufReader::new(server);
             let mut line = String::new();
-            for _ in 0..=answers {
+            for answer in ["TAG OK done\r\n"].iter().chain(answers) {
                 line.clear();
                 if server.read_line(&mut line).await.unwrap_or(0) == 0 {
                     return;
                 }
                 let tag = line.split(' ').next().unwrap();
-                let reply = format!("{tag} OK done\r\n");
+                let reply = answer.replace("TAG", tag);
                 server.write_all(reply.as_bytes()).await.unwrap();
             }
             if !hang_up {
@@ -110,18 +114,26 @@ mod tests {
     #[tokio::test]
     async fn a_working_session_is_used_again_by_its_own_account() {
         let kept = Kept::default();
-        kept.keep("one", session(1, false).await);
+        kept.keep("one", session(WORKING, false).await);
         assert!(kept.take("two", PATIENCE).await.is_none());
         assert!(kept.take("one", PATIENCE).await.is_some());
         assert!(kept.take("one", PATIENCE).await.is_none(), "only once");
     }
 
     #[tokio::test]
-    async fn a_silent_or_closed_session_is_not_used_again() {
-        for hang_up in [false, true] {
+    async fn a_session_that_does_not_answer_is_not_used_again() {
+        let cases: [(&[&str], bool); 5] = [
+            (&[], false),
+            (&[], true),
+            (&[""], true),
+            (&["* BYE idle for too long\r\n"], true),
+            (&["TAG NO not now\r\n"], false),
+        ];
+        for (answers, hang_up) in cases {
             let kept = Kept::default();
-            kept.keep("one", session(0, hang_up).await);
-            assert!(kept.take("one", PATIENCE).await.is_none());
+            kept.keep("one", session(answers, hang_up).await);
+            let taken = kept.take("one", PATIENCE).await;
+            assert!(taken.is_none(), "{answers:?}, hang up: {hang_up}");
             assert!(kept.lock().open.is_empty());
         }
     }
@@ -129,7 +141,7 @@ mod tests {
     #[tokio::test]
     async fn only_the_session_that_ran_out_of_time_is_closed() {
         let kept = Kept::default();
-        let first = kept.keep("one", session(1, false).await);
+        let first = kept.keep("one", session(WORKING, false).await);
         let reused = kept.take("one", PATIENCE).await.unwrap();
         let second = kept.keep("one", reused);
         assert!(kept.expire("one", first).is_none(), "it was used since");
@@ -140,7 +152,7 @@ mod tests {
     #[tokio::test]
     async fn a_removed_account_leaves_no_connection() {
         let kept = Kept::default();
-        kept.keep("one", session(1, false).await);
+        kept.keep("one", session(WORKING, false).await);
         kept.forget("one");
         assert!(kept.take("one", PATIENCE).await.is_none());
     }

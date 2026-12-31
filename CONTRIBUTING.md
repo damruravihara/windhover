@@ -39,6 +39,8 @@ npm run preview:e2e
 
 `npm run desktop:installer` builds the installer and collects the license texts it includes. A new dependency without a license file stops it; `scripts/collect-licenses.mjs` explains what to add.
 
+None of these sign in to a real mail provider. [Checking Gmail and Microsoft by hand](docs/PROVIDER-CHECKLIST.md) covers that with a spare account.
+
 The interface tests rewrite `docs/screenshots`. Only commit the images you meant to change.
 
 `npm run bench` times imports and warm queries in an in-memory database. Use `npm run bench -- 100000` for a larger generated mailbox. Add `--long-bodies` to give each message a few kilobytes of text, which shows the cost of queries that read message rows. Compare the same mailbox size and options before and after a change.
